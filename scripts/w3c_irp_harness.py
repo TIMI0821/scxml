@@ -292,7 +292,12 @@ def main() -> int:
     parser.add_argument("--rebuild", action="store_true", help="Force `moon build --target js` before running")
     parser.add_argument("--write-report", type=str, default="", help="Write Markdown report to path")
     parser.add_argument("--ci-gate", action="store_true", help="Exit non-zero if pass count drops below threshold")
-    parser.add_argument("--min-mandatory-pct", type=float, default=90.0, help="CI gate minimum mandatory pass %")
+    parser.add_argument(
+        "--min-mandatory-pct",
+        type=float,
+        default=90.0,
+        help="CI gate minimum mandatory pass percentage",
+    )
     parser.add_argument("--show-failures", type=int, default=40, help="Max failure lines to print")
     args = parser.parse_args()
 
