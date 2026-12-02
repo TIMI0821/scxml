@@ -1,0 +1,495 @@
+///|
+/// Canonical SCXML 1.0 XML serializer and visual diagram exporters:
+/// - `to_scxml_xml(doc)` — formatted W3C SCXML 1.0 XML round-trip output
+/// - `to_mermaid(doc, active?)` — Mermaid `stateDiagram-v2` with parallel regions & active highlights
+/// - `to_dot(doc, active?)` — Graphviz DOT with nested clusters & active highlights
+/// - `to_svg(doc, active?)` — Pure MoonBit standalone SVG statechart diagram renderer
+
+///|
+/// Serialize an `ScxmlDoc` into canonical indented W3C SCXML 1.0 XML.
+pub fn to_scxml_xml(doc : ScxmlDoc) -> String {
+  let buf = StringBuilder()
+  buf.write_string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+  buf.write_string(
+    "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" version=\"",
+  )
+  buf.write_string(escape_xml_attr(doc.version))
+  buf.write_char('"')
+  match doc.name {
+    Some(n) => {
+      buf.write_string(" name=\"")
+      buf.write_string(escape_xml_attr(n))
+      buf.write_char('"')
+    }
+    None => ()
+  }
+  match doc.datamodel_kind {
+    NullDatamodel => ()
+    EcmaScriptDatamodel => buf.write_string(" datamodel=\"ecmascript\"")
+    CustomDatamodel(k) => {
+      buf.write_string(" datamodel=\"")
+      buf.write_string(escape_xml_attr(k))
+      buf.write_char('"')
+    }
+  }
+  if doc.binding == LateBinding {
+    buf.write_string(" binding=\"late\"")
+  }
+  if !doc.initial.is_empty() {
+    buf.write_string(" initial=\"")
+    buf.write_string(join_spaces(doc.initial))
+    buf.write_char('"')
+  }
+  buf.write_string(">\n")
+  if !doc.datamodel.is_empty() {
+    write_datamodel_xml(doc.datamodel, buf, 1)
+  }
+  for s in doc.states {
+    write_state_xml(s, buf, 1)
+  }
+  buf.write_string("</scxml>\n")
+  buf.to_string()
+}
+
+///|
+fn write_indent_xml(buf : StringBuilder, depth : Int32) -> Unit {
+  for _i = 0; _i < depth; _i = _i + 1 {
+    buf.write_string("  ")
+  }
+}
+
+///|
+fn join_spaces(items : Array[String]) -> String {
+  let buf = StringBuilder()
+  for i = 0; i < items.length(); i = i + 1 {
+    if i > 0 {
+      buf.write_char(' ')
+    }
+    buf.write_string(items[i])
+  }
+  buf.to_string()
+}
+
+///|
+fn write_datamodel_xml(
+  decls : Array[DataDecl],
+  buf : StringBuilder,
+  depth : Int32,
+) -> Unit {
+  write_indent_xml(buf, depth)
+  buf.write_string("<datamodel>\n")
+  for d in decls {
+    write_indent_xml(buf, depth + 1)
+    buf.write_string("<data id=\"")
+    buf.write_string(escape_xml_attr(d.id))
+    buf.write_char('"')
+    match d.expr {
+      Some(e) => {
+        buf.write_string(" expr=\"")
+        buf.write_string(escape_xml_attr(e))
+        buf.write_char('"')
+      }
+      None => ()
+    }
+    buf.write_string("/>\n")
+  }
+  write_indent_xml(buf, depth)
+  buf.write_string("</datamodel>\n")
+}
+
+///|
+fn write_state_xml(st : StateNode, buf : StringBuilder, depth : Int32) -> Unit {
+  let tag = match st.kind {
+    Parallel => "parallel"
+    Final => "final"
+    History(_) => "history"
+    Atomic | Compound => "state"
+  }
+  write_indent_xml(buf, depth)
+  buf.write_char('<')
+  buf.write_string(tag)
+  buf.write_string(" id=\"")
+  buf.write_string(escape_xml_attr(st.id))
+  buf.write_char('"')
+  match st.kind {
+    History(Deep) => buf.write_string(" type=\"deep\"")
+    History(Shallow) => buf.write_string(" type=\"shallow\"")
+    _ => ()
+  }
+  if !st.initial_attr.is_empty() {
+    buf.write_string(" initial=\"")
+    buf.write_string(join_spaces(st.initial_attr))
+    buf.write_char('"')
+  }
+  let is_empty = st.datamodel.is_empty() &&
+    st.transitions.is_empty() &&
+    st.history_default is None &&
+    st.children.is_empty()
+  if is_empty {
+    buf.write_string("/>\n")
+    return
+  }
+  buf.write_string(">\n")
+  if !st.datamodel.is_empty() {
+    write_datamodel_xml(st.datamodel, buf, depth + 1)
+  }
+  match st.history_default {
+    Some(tr) => write_transition_xml(tr, buf, depth + 1)
+    None => ()
+  }
+  for tr in st.transitions {
+    write_transition_xml(tr, buf, depth + 1)
+  }
+  for ch in st.children {
+    write_state_xml(ch, buf, depth + 1)
+  }
+  write_indent_xml(buf, depth)
+  buf.write_string("</")
+  buf.write_string(tag)
+  buf.write_string(">\n")
+}
+
+///|
+fn write_transition_xml(
+  tr : Transition,
+  buf : StringBuilder,
+  depth : Int32,
+) -> Unit {
+  write_indent_xml(buf, depth)
+  buf.write_string("<transition")
+  if !tr.events.is_empty() {
+    buf.write_string(" event=\"")
+    buf.write_string(escape_xml_attr(join_spaces(tr.events)))
+    buf.write_char('"')
+  }
+  match tr.cond {
+    Some(c) => {
+      buf.write_string(" cond=\"")
+      buf.write_string(escape_xml_attr(c))
+      buf.write_char('"')
+    }
+    None => ()
+  }
+  if !tr.targets.is_empty() {
+    buf.write_string(" target=\"")
+    buf.write_string(escape_xml_attr(join_spaces(tr.targets)))
+    buf.write_char('"')
+  }
+  if tr.trans_type == Internal {
+    buf.write_string(" type=\"internal\"")
+  }
+  buf.write_string("/>\n")
+}
+
+///|
+/// Export an `ScxmlDoc` to Mermaid `stateDiagram-v2` syntax with optional active-state highlighting.
+pub fn to_mermaid(doc : ScxmlDoc, active~ : Array[String] = []) -> String {
+  let buf = StringBuilder()
+  buf.write_string("stateDiagram-v2\n")
+  if !active.is_empty() {
+    buf.write_string(
+      "  classDef active fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d\n",
+    )
+  }
+  let init_id : String? = if !doc.initial.is_empty() {
+    Some(doc.initial[0])
+  } else if !doc.states.is_empty() {
+    Some(doc.states[0].id)
+  } else {
+    None
+  }
+  match init_id {
+    Some(id) => buf.write_string("  [*] --> \{id}\n")
+    None => ()
+  }
+  for s in doc.states {
+    write_mermaid_state(s, buf, 1, active)
+  }
+  for s in doc.all_states() {
+    if s.kind == Final && s.parent_id is None {
+      buf.write_string("  \{s.id} --> [*]\n")
+    }
+    for tr in s.transitions {
+      let lbl = format_transition_label(tr)
+      for t in tr.targets {
+        if lbl.is_empty() {
+          buf.write_string("  \{s.id} --> \{t}\n")
+        } else {
+          buf.write_string("  \{s.id} --> \{t} : \{lbl}\n")
+        }
+      }
+    }
+  }
+  for sid in active {
+    buf.write_string("  class \{sid} active\n")
+  }
+  buf.to_string()
+}
+
+///|
+fn write_mermaid_state(
+  st : StateNode,
+  buf : StringBuilder,
+  depth : Int32,
+  active : Array[String],
+) -> Unit {
+  match st.kind {
+    Compound => {
+      write_indent_xml(buf, depth)
+      buf.write_string("state \{st.id} {\n")
+      if !st.initial_attr.is_empty() {
+        write_indent_xml(buf, depth + 1)
+        buf.write_string("[*] --> \{st.initial_attr[0]}\n")
+      }
+      for ch in st.children {
+        write_mermaid_state(ch, buf, depth + 1, active)
+      }
+      write_indent_xml(buf, depth)
+      buf.write_string("}\n")
+    }
+    Parallel => {
+      write_indent_xml(buf, depth)
+      buf.write_string("state \{st.id} {\n")
+      for i = 0; i < st.children.length(); i = i + 1 {
+        if i > 0 {
+          write_indent_xml(buf, depth + 1)
+          buf.write_string("--\n")
+        }
+        write_mermaid_state(st.children[i], buf, depth + 1, active)
+      }
+      write_indent_xml(buf, depth)
+      buf.write_string("}\n")
+    }
+    History(Deep) => {
+      write_indent_xml(buf, depth)
+      buf.write_string("state \"H*\" as \{st.id}\n")
+    }
+    History(Shallow) => {
+      write_indent_xml(buf, depth)
+      buf.write_string("state \"H\" as \{st.id}\n")
+    }
+    Final | Atomic => ()
+  }
+}
+
+///|
+fn format_transition_label(tr : Transition) -> String {
+  let buf = StringBuilder()
+  if !tr.events.is_empty() {
+    buf.write_string(join_spaces(tr.events))
+  }
+  match tr.cond {
+    Some(c) => {
+      if !buf.is_empty() {
+        buf.write_char(' ')
+      }
+      buf.write_char('[')
+      buf.write_string(c)
+      buf.write_char(']')
+    }
+    None => ()
+  }
+  buf.to_string()
+}
+
+///|
+/// Export an `ScxmlDoc` to Graphviz DOT format with nested clusters & active highlights.
+pub fn to_dot(doc : ScxmlDoc, active~ : Array[String] = []) -> String {
+  let buf = StringBuilder()
+  let title = match doc.name {
+    Some(n) => n
+    None => "scxml"
+  }
+  buf.write_string("digraph \"\{title}\" {\n")
+  buf.write_string("  compound=true;\n")
+  buf.write_string(
+    "  node [shape=box, style=\"rounded,filled\", fillcolor=\"#f8fafc\", fontname=\"sans-serif\"];\n",
+  )
+  for s in doc.states {
+    write_dot_state(s, buf, 1, active)
+  }
+  for s in doc.all_states() {
+    for tr in s.transitions {
+      let lbl = format_transition_label(tr)
+      for t in tr.targets {
+        buf.write_string("  \"\{s.id}\" -> \"\{t}\"")
+        if !lbl.is_empty() {
+          buf.write_string(" [label=\"\{escape_xml_attr(lbl)}\"]")
+        }
+        buf.write_string(";\n")
+      }
+    }
+  }
+  buf.write_string("}\n")
+  buf.to_string()
+}
+
+///|
+fn write_dot_state(
+  st : StateNode,
+  buf : StringBuilder,
+  depth : Int32,
+  active : Array[String],
+) -> Unit {
+  let is_act = active.contains(st.id)
+  match st.kind {
+    Compound | Parallel => {
+      write_indent_xml(buf, depth)
+      buf.write_string("subgraph \"cluster_\{st.id}\" {\n")
+      write_indent_xml(buf, depth + 1)
+      let tag = if st.kind == Parallel { " (parallel)" } else { "" }
+      buf.write_string("label=\"\{st.id}\{tag}\";\n")
+      write_indent_xml(buf, depth + 1)
+      let style = if st.kind == Parallel { "dashed" } else { "rounded" }
+      let color = if is_act { "#16a34a" } else { "#64748b" }
+      buf.write_string("style=\"\{style}\"; color=\"\{color}\";\n")
+      for ch in st.children {
+        write_dot_state(ch, buf, depth + 1, active)
+      }
+      write_indent_xml(buf, depth)
+      buf.write_string("}\n")
+    }
+    Final => {
+      write_indent_xml(buf, depth)
+      let fill = if is_act { "#dcfce7" } else { "#fee2e2" }
+      buf.write_string(
+        "\"\{st.id}\" [shape=doublecircle, fillcolor=\"\{fill}\"];\n",
+      )
+    }
+    History(hk) => {
+      write_indent_xml(buf, depth)
+      let lbl = if hk == Deep { "H*" } else { "H" }
+      buf.write_string(
+        "\"\{st.id}\" [shape=circle, label=\"\{lbl}\", fillcolor=\"#fef3c7\"];\n",
+      )
+    }
+    Atomic => {
+      write_indent_xml(buf, depth)
+      if is_act {
+        buf.write_string(
+          "\"\{st.id}\" [fillcolor=\"#dcfce7\", color=\"#16a34a\", penwidth=2];\n",
+        )
+      } else {
+        buf.write_string("\"\{st.id}\";\n")
+      }
+    }
+  }
+}
+
+///|
+/// Render a standalone, zero-dependency SVG statechart diagram for `doc`
+/// with optional active-state highlighting.
+pub fn to_svg(doc : ScxmlDoc, active~ : Array[String] = []) -> String {
+  let all = doc.all_states()
+  let box_w = 150
+  let box_h = 46
+  let col_gap = 60
+  let row_gap = 44
+  let cols = if all.length() <= 3 {
+    if all.is_empty() {
+      1
+    } else {
+      all.length()
+    }
+  } else {
+    3
+  }
+  let rows = (all.length() + cols - 1) / cols
+  let width = 40 + cols * (box_w + col_gap)
+  let height = 70 + rows * (box_h + row_gap)
+
+  let coords : Map[String, (Int32, Int32)] = Map([])
+  for i = 0; i < all.length(); i = i + 1 {
+    let col = i % cols
+    let row = i / cols
+    let x = 30 + col * (box_w + col_gap)
+    let y = 50 + row * (box_h + row_gap)
+    coords.set(all[i].id, (x, y))
+  }
+
+  let buf = StringBuilder()
+  buf.write_string(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"\{width}\" height=\"\{height}\" viewBox=\"0 0 \{width} \{height}\">\n",
+  )
+  buf.write_string(
+    "  <defs><marker id=\"arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#475569\"/></marker></defs>\n",
+  )
+  buf.write_string(
+    "  <rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>\n",
+  )
+  let title = match doc.name {
+    Some(n) => "MoonSCXML: \{n}"
+    None => "MoonSCXML Statechart"
+  }
+  buf.write_string(
+    "  <text x=\"20\" y=\"28\" font-family=\"sans-serif\" font-size=\"15\" font-weight=\"bold\" fill=\"#0f172a\">\{escape_xml_attr(title)}</text>\n",
+  )
+
+  // Draw transition edges
+  for st in all {
+    match coords.get(st.id) {
+      Some((sx, sy)) =>
+        for tr in st.transitions {
+          let lbl = format_transition_label(tr)
+          for tid in tr.targets {
+            match coords.get(tid) {
+              Some((tx, ty)) => {
+                let x1 = sx + box_w / 2
+                let y1 = sy + box_h / 2
+                let x2 = tx + box_w / 2
+                let y2 = ty + box_h / 2
+                let mx = (x1 + x2) / 2
+                let my = (y1 + y2) / 2 - 8
+                buf.write_string(
+                  "  <line x1=\"\{x1}\" y1=\"\{y1}\" x2=\"\{x2}\" y2=\"\{y2}\" stroke=\"#64748b\" stroke-width=\"1.5\" marker-end=\"url(#arrow)\"/>\n",
+                )
+                if !lbl.is_empty() {
+                  buf.write_string(
+                    "  <text x=\"\{mx}\" y=\"\{my}\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#334155\" text-anchor=\"middle\">\{escape_xml_attr(lbl)}</text>\n",
+                  )
+                }
+              }
+              None => ()
+            }
+          }
+        }
+      None => ()
+    }
+  }
+
+  // Draw state nodes
+  for st in all {
+    match coords.get(st.id) {
+      Some((x, y)) => {
+        let is_act = active.contains(st.id)
+        let (fill, stroke) = if is_act {
+          ("#dcfce7", "#16a34a")
+        } else {
+          match st.kind {
+            Parallel => ("#eff6ff", "#2563eb")
+            Final => ("#fef2f2", "#dc2626")
+            History(_) => ("#fef9c3", "#ca8a04")
+            Compound => ("#f1f5f9", "#475569")
+            Atomic => ("#ffffff", "#334155")
+          }
+        }
+        let dash = if st.kind == Parallel {
+          " stroke-dasharray=\"5,3\""
+        } else {
+          ""
+        }
+        buf.write_string(
+          "  <rect x=\"\{x}\" y=\"\{y}\" width=\"\{box_w}\" height=\"\{box_h}\" rx=\"8\" fill=\"\{fill}\" stroke=\"\{stroke}\" stroke-width=\"2\"\{dash}/>\n",
+        )
+        let cx = x + box_w / 2
+        let cy = y + 28
+        buf.write_string(
+          "  <text x=\"\{cx}\" y=\"\{cy}\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\" fill=\"#0f172a\" text-anchor=\"middle\">\{escape_xml_attr(st.id)}</text>\n",
+        )
+      }
+      None => ()
+    }
+  }
+  buf.write_string("</svg>\n")
+  buf.to_string()
+}
