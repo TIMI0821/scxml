@@ -4,23 +4,23 @@
 ///|
 #derive(Eq, Debug)
 pub(all) struct Position {
-  offset : Int
-  line : Int
-  column : Int
+  offset : Int32
+  line : Int32
+  column : Int32
 }
 
 ///|
-pub fn Position::new(offset : Int, line : Int, column : Int) -> Position {
-  { offset, line, column }
+pub fn Position::new(offset : Int32, line : Int32, column : Int32) -> Position {
+  { offset, line, column, }
 }
 
 ///|
 pub fn Position::zero() -> Position {
-  { offset: 0, line: 1, column: 1 }
+  { offset: 0, line: 1, column: 1, }
 }
 
 ///|
-pub impl Show for Position with output(self, logger) {
+pub impl Show for Position with fn output(self, logger) {
   logger.write_string("\{self.line}:\{self.column}")
 }
 
@@ -33,16 +33,16 @@ pub(all) struct Span {
 
 ///|
 pub fn Span::new(start : Position, end : Position) -> Span {
-  { start, end }
+  { start, end, }
 }
 
 ///|
 pub fn Span::zero() -> Span {
-  { start: Position::zero(), end: Position::zero() }
+  { start: Position::zero(), end: Position::zero(), }
 }
 
 ///|
-pub impl Show for Span with output(self, logger) {
+pub impl Show for Span with fn output(self, logger) {
   logger.write_string("\{self.start}-\{self.end}")
 }
 
@@ -58,7 +58,7 @@ pub(all) enum ScxmlErrorKind {
 }
 
 ///|
-pub impl Show for ScxmlErrorKind with output(self, logger) {
+pub impl Show for ScxmlErrorKind with fn output(self, logger) {
   let s = match self {
     XmlError => "xml error"
     ParseError => "parse error"
@@ -80,13 +80,13 @@ pub(all) suberror ScxmlError {
 pub fn ScxmlError::new(
   kind : ScxmlErrorKind,
   message : String,
-  span? : Span? = None,
+  span~ : Span? = None,
 ) -> ScxmlError {
   ScxmlError(kind~, message~, span~)
 }
 
 ///|
-pub impl Show for ScxmlError with output(self, logger) {
+pub impl Show for ScxmlError with fn output(self, logger) {
   match self {
     ScxmlError(kind~, message~, span~) => {
       logger.write_string("\{kind}: \{message}")
@@ -121,7 +121,7 @@ pub(all) struct ValidationDiagnostic {
 }
 
 ///|
-pub impl Show for ValidationDiagnostic with output(self, logger) {
+pub impl Show for ValidationDiagnostic with fn output(self, logger) {
   let sev = match self.severity {
     Error => "error"
     Warning => "warning"

@@ -71,17 +71,21 @@ pub fn XmlElement::text_content(self : XmlElement) -> String {
 ///|
 priv struct XmlParser {
   chars : Array[Char]
-  mut pos : Int
-  mut line : Int
-  mut col : Int
+  mut pos : Int32
+  mut line : Int32
+  mut col : Int32
 }
 
 ///|
 fn XmlParser::new(src : String) -> XmlParser {
   let chars = src.to_array()
   // Skip UTF-8 BOM if present
-  let start_pos = if !chars.is_empty() && chars[0] == '\u{FEFF}' { 1 } else { 0 }
-  { chars, pos: start_pos, line: 1, col: 1 }
+  let start_pos = if !chars.is_empty() && chars[0] == '\u{FEFF}' {
+    1
+  } else {
+    0
+  }
+  { chars, pos: start_pos, line: 1, col: 1, }
 }
 
 ///|
@@ -335,7 +339,12 @@ fn XmlParser::parse_element(self : XmlParser) -> XmlElement raise ScxmlError {
     self.skip_ws()
     if self.starts_with("/>") {
       self.consume_str("/>")
-      return { tag, attrs, children: [], span: Span::new(start, self.position()) }
+      return {
+        tag,
+        attrs,
+        children: [],
+        span: Span::new(start, self.position()),
+      }
     }
     if self.peek() == Some('>') {
       ignore(self.advance())
@@ -352,7 +361,7 @@ fn XmlParser::parse_element(self : XmlParser) -> XmlElement raise ScxmlError {
     }
     self.skip_ws()
     let attr_val = self.parse_attr_value()
-    attrs.push({ name: attr_name, value: attr_val })
+    attrs.push({ name: attr_name, value: attr_val, })
   }
 
   let children : Array[XmlNode] = []
@@ -375,7 +384,7 @@ fn XmlParser::parse_element(self : XmlParser) -> XmlElement raise ScxmlError {
           span=Some(Span::new(start, self.position())),
         )
       }
-      return { tag, attrs, children, span: Span::new(start, self.position()) }
+      return { tag, attrs, children, span: Span::new(start, self.position()), }
     } else if self.starts_with("<!--") {
       self.skip_comment()
     } else if self.starts_with("<![CDATA[") {
@@ -442,30 +451,30 @@ fn decode_xml_entities(s : String) -> String {
           _ =>
             if ent.has_prefix("#x") || ent.has_prefix("#X") {
               let hex = ent.clamped_view(start=2).to_owned()
-              let parsed : Result[Int, Error] = try
-                Ok(@string.parse_int(hex, radix=16))
-              catch {
+              let parsed : Result[Int32, Error] = Ok(
+                @string.parse_int(hex, radix=16),
+              ) catch {
                 e => Err(e)
               }
               match parsed {
                 Ok(cp) if cp > 0 && cp <= 0x10FFFF => {
                   let b = StringBuilder()
-                  b.write_char(Int::unsafe_to_char(cp))
+                  b.write_char(Int32::unsafe_to_char(cp))
                   Some(b.to_string())
                 }
                 _ => None
               }
             } else if ent.has_prefix("#") {
               let dec = ent.clamped_view(start=1).to_owned()
-              let parsed : Result[Int, Error] = try
-                Ok(@string.parse_int(dec, radix=10))
-              catch {
+              let parsed : Result[Int32, Error] = Ok(
+                @string.parse_int(dec, radix=10),
+              ) catch {
                 e => Err(e)
               }
               match parsed {
                 Ok(cp) if cp > 0 && cp <= 0x10FFFF => {
                   let b = StringBuilder()
-                  b.write_char(Int::unsafe_to_char(cp))
+                  b.write_char(Int32::unsafe_to_char(cp))
                   Some(b.to_string())
                 }
                 _ => None

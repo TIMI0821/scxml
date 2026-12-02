@@ -21,8 +21,8 @@ pub(all) struct Counterexample {
 ///|
 #derive(Eq, Debug)
 pub(all) struct ModelCheckReport {
-  explored_states : Int
-  explored_edges : Int
+  explored_states : Int32
+  explored_edges : Int32
   truncated : Bool
   reachable_state_ids : Array[String]
   unreachable_state_ids : Array[String]
@@ -63,7 +63,10 @@ pub fn verify_legal_configuration(
       None => errs.push("unknown state '\{sid}' in active configuration")
       Some(st) => {
         match st.kind {
-          History(_) => errs.push("history pseudo-state '\{sid}' must not be in active configuration")
+          History(_) =>
+            errs.push(
+              "history pseudo-state '\{sid}' must not be in active configuration",
+            )
           _ => ()
         }
         match st.parent_id {
@@ -200,9 +203,9 @@ fn state_fingerprint(interp : Interpreter) -> String {
 ///   state (e.g. `"!(In('armed') && In('door_open'))"`).
 pub fn model_check(
   doc : ScxmlDoc,
-  events? : Array[String] = [],
-  max_states? : Int = 500,
-  safety_cond? : String? = None,
+  events~ : Array[String] = [],
+  max_states~ : Int32 = 500,
+  safety_cond~ : String? = None,
 ) -> ModelCheckReport {
   let alphabet = if events.is_empty() {
     extract_event_alphabet(doc)
@@ -249,9 +252,9 @@ pub fn model_check(
     // Check optional safety invariant expression
     match safety_cond {
       Some(cond_expr) => {
-        let ok_res : Result[DmValue, ScxmlError] = try
-          Ok(eval_expr(cond_expr, cur.env, fn(id) { cur.is_in(id) }))
-        catch {
+        let ok_res : Result[DmValue, ScxmlError] = Ok(
+          eval_expr(cond_expr, cur.env, fn(id) { cur.is_in(id) }),
+        ) catch {
           e => Err(e)
         }
         let holds = match ok_res {
@@ -368,8 +371,8 @@ pub fn model_check(
 pub fn find_shortest_path(
   doc : ScxmlDoc,
   target_state_id : String,
-  events? : Array[String] = [],
-  max_states? : Int = 500,
+  events~ : Array[String] = [],
+  max_states~ : Int32 = 500,
 ) -> Array[String]? {
   let alphabet = if events.is_empty() {
     extract_event_alphabet(doc)

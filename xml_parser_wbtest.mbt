@@ -18,10 +18,7 @@ test "xml: declaration, comments, CDATA, entities, namespaces, and round-trip" {
   assert_eq(st.attr("id"), Some("s1"))
   let onentry = st.child_elements()[0]
   let log_el = onentry.child_elements()[0]
-  assert_eq(
-    log_el.attr("expr"),
-    Some("'a < b && c > 0 \"ok\" AB'"),
-  )
+  assert_eq(log_el.attr("expr"), Some("'a < b && c > 0 \"ok\" AB'"))
   let script_el = onentry.child_elements()[1]
   assert_eq(script_el.text_content(), "x = 1 < 2 && 3 > 1;")
 
