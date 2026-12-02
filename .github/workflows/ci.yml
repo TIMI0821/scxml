@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js (for JS target & W3C IRP harness)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install MoonBit toolchain
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Verify MoonBit version (>= 1.0.0-rc1)
+        run: |
+          moon version --all
+          moonc -v | grep -E "v1\.[0-9]+\.[0-9]+|1\.0\.0-rc"
+
+      - name: Check formatting
+        run: moon fmt --check
+
+      - name: Check code & warnings across targets
+        run: |
+          moon check --target wasm-gc --deny-warn
+          moon check --target wasm --deny-warn
+          moon check --target js --deny-warn
+          moon check --target native --deny-warn
+
+      - name: Build and test across all 4 targets (wasm-gc, wasm, js, native)
+        run: |
+          for target in wasm-gc wasm js native; do
+            echo "=== Testing target: $target ==="
+            moon build --release --target "$target" --deny-warn
+            moon test --target "$target" --deny-warn
+          done
+
+      - name: Run quickstart example and CLI demo scenarios
+        run: |
+          moon run examples/quickstart
+          moon run cmd/main
+
+      - name: Run Official W3C SCXML 1.0 IRP Conformance Gate (100% Mandatory)
+        run: |
+          moon build --target js --deny-warn
+          python3 scripts/w3c_irp_harness.py --ci-gate --min-mandatory-pct 100.0
