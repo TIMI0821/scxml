@@ -1,5 +1,7 @@
-// import {
-//   "TIMI0821/scxml" @lib,
-// }
+import {
+  "TIMI0821/scxml",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
 
 pkgtype(kind: "executable")
