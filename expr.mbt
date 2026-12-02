@@ -17,6 +17,7 @@ pub(all) enum DmValue {
   DString(String)
   DArray(Array[DmValue])
   DObject(Map[String, DmValue])
+  DFunc(Array[String], String)
 }
 
 ///|
@@ -26,7 +27,7 @@ pub fn DmValue::is_truthy(self : DmValue) -> Bool {
     DBool(b) => b
     DNumber(n) => n != 0.0 && !n.is_nan()
     DString(s) => !s.is_empty()
-    DArray(_) | DObject(_) => true
+    DArray(_) | DObject(_) | DFunc(_, _) => true
   }
 }
 
@@ -39,6 +40,7 @@ pub fn DmValue::typeof_str(self : DmValue) -> String {
     DNumber(_) => "number"
     DString(_) => "string"
     DArray(_) | DObject(_) => "object"
+    DFunc(_, _) => "function"
   }
 }
 
@@ -73,6 +75,7 @@ pub fn DmValue::to_js_string(self : DmValue) -> String {
       buf.to_string()
     }
     DObject(_) => "[object Object]"
+    DFunc(_, _) => "[Function]"
   }
 }
 
@@ -98,7 +101,7 @@ pub fn DmValue::to_number(self : DmValue) -> Double {
     }
     DArray([]) => 0.0
     DArray([single]) => single.to_number()
-    DArray(_) | DObject(_) => 0.0 / 0.0
+    DArray(_) | DObject(_) | DFunc(_, _) => 0.0 / 0.0
   }
 }
 
@@ -134,6 +137,7 @@ pub fn DmValue::to_json(self : DmValue) -> Json {
       }
       Json::object(obj)
     }
+    DFunc(_, _) => Json::null()
   }
 }
 
@@ -166,7 +170,8 @@ pub fn DmValue::from_json(j : Json) -> DmValue {
 /// Deep-clone a `DmValue` (used for state-space model-checker snapshots).
 pub fn DmValue::clone_val(self : DmValue) -> DmValue {
   match self {
-    DUndefined | DNull | DBool(_) | DNumber(_) | DString(_) => self
+    DUndefined | DNull | DBool(_) | DNumber(_) | DString(_) | DFunc(_, _) =>
+      self
     DArray(items) => {
       let out : Array[DmValue] = []
       for it in items {
@@ -546,6 +551,7 @@ priv struct JsEval {
   mut pos : Int32
   env : DataEnv
   in_fn : (String) -> Bool
+  mut returned : DmValue?
 }
 
 ///|
@@ -587,7 +593,7 @@ pub fn eval_expr(
     raise ScxmlError::new(ExprError, "empty expression")
   }
   let toks = tokenize_js(trimmed)
-  let ev : JsEval = { toks, pos: 0, env, in_fn, }
+  let ev : JsEval = { toks, pos: 0, env, in_fn, returned: None, }
   let val = ev.parse_assign()
   while ev.peek() == Semi {
     ignore(ev.advance())
@@ -609,8 +615,8 @@ pub fn exec_script(
   in_fn : (String) -> Bool,
 ) -> Unit raise ScxmlError {
   let toks = tokenize_js(code)
-  let ev : JsEval = { toks, pos: 0, env, in_fn, }
-  while ev.peek() != Eof {
+  let ev : JsEval = { toks, pos: 0, env, in_fn, returned: None, }
+  while ev.peek() != Eof && ev.returned is None {
     ev.exec_stmt()
   }
 }
@@ -660,7 +666,7 @@ pub fn assign_location(
         "cannot assign to property of undeclared variable '\{root_name}'",
       )
   }
-  let ev : JsEval = { toks, pos: 1, env, in_fn, }
+  let ev : JsEval = { toks, pos: 1, env, in_fn, returned: None, }
   while ev.peek() != Eof {
     match ev.peek() {
       Dot => {
@@ -731,7 +737,162 @@ pub fn assign_location(
 }
 
 ///|
+fn tokens_to_js_src(toks : Array[JsTok]) -> String {
+  let buf = StringBuilder()
+  for i = 0; i < toks.length(); i = i + 1 {
+    if i > 0 {
+      buf.write_char(' ')
+    }
+    match toks[i] {
+      Eof => ()
+      Ident(s) => buf.write_string(s)
+      Num(n) => buf.write_string(DNumber(n).to_js_string())
+      Str(s) => buf.write_string(Json::string(s).stringify())
+      Plus => buf.write_string("+")
+      Minus => buf.write_string("-")
+      Star => buf.write_string("*")
+      Slash => buf.write_string("/")
+      Percent => buf.write_string("%")
+      PlusPlus => buf.write_string("++")
+      MinusMinus => buf.write_string("--")
+      PlusEq => buf.write_string("+=")
+      MinusEq => buf.write_string("-=")
+      StarEq => buf.write_string("*=")
+      SlashEq => buf.write_string("/=")
+      Eq => buf.write_string("=")
+      EqEq => buf.write_string("==")
+      EqEqEq => buf.write_string("===")
+      Neq => buf.write_string("!=")
+      NeqEq => buf.write_string("!==")
+      Lt => buf.write_string("<")
+      Lte => buf.write_string("<=")
+      Gt => buf.write_string(">")
+      Gte => buf.write_string(">=")
+      AndAnd => buf.write_string("&&")
+      OrOr => buf.write_string("||")
+      Bang => buf.write_string("!")
+      Question => buf.write_string("?")
+      Colon => buf.write_string(":")
+      Semi => buf.write_string(";")
+      Comma => buf.write_string(",")
+      Dot => buf.write_string(".")
+      LParen => buf.write_string("(")
+      RParen => buf.write_string(")")
+      LBrack => buf.write_string("[")
+      RBrack => buf.write_string("]")
+      LBrace => buf.write_string("{")
+      RBrace => buf.write_string("}")
+    }
+  }
+  buf.to_string()
+}
+
+///|
+fn JsEval::parse_function_after_kw(
+  self : JsEval,
+) -> (String?, DmValue) raise ScxmlError {
+  let opt_name : String? = match self.peek() {
+    Ident(n) => {
+      ignore(self.advance())
+      Some(n)
+    }
+    _ => None
+  }
+  self.expect(LParen)
+  let params : Array[String] = []
+  while self.peek() != RParen && self.peek() != Eof {
+    match self.advance() {
+      Ident(p) => params.push(p)
+      _ => raise ScxmlError::new(ExprError, "expected parameter name")
+    }
+    if self.peek() == Comma {
+      ignore(self.advance())
+    } else {
+      break
+    }
+  }
+  self.expect(RParen)
+  self.expect(LBrace)
+  let body_toks : Array[JsTok] = []
+  let mut depth = 1
+  while self.peek() != Eof && depth > 0 {
+    let t = self.advance()
+    match t {
+      LBrace => {
+        depth += 1
+        body_toks.push(t)
+      }
+      RBrace => {
+        depth -= 1
+        if depth > 0 {
+          body_toks.push(t)
+        }
+      }
+      _ => body_toks.push(t)
+    }
+  }
+  if depth != 0 {
+    raise ScxmlError::new(ExprError, "unterminated function body")
+  }
+  (opt_name, DFunc(params, tokens_to_js_src(body_toks)))
+}
+
+///|
+fn JsEval::invoke_dfunc(
+  self : JsEval,
+  params : Array[String],
+  body_src : String,
+  args : Array[DmValue],
+  this_val : DmValue?,
+) -> DmValue raise ScxmlError {
+  let local_vars : Map[String, DmValue] = Map([])
+  for k, v in self.env.vars {
+    local_vars.set(k, v)
+  }
+  let local_sys : Map[String, DmValue] = Map([])
+  for k, v in self.env.system_vars {
+    local_sys.set(k, v)
+  }
+  let shadowed : Map[String, Bool] = Map([])
+  for i = 0; i < params.length(); i = i + 1 {
+    let p = params[i]
+    let v = if i < args.length() { args[i] } else { DUndefined }
+    local_vars.set(p, v)
+    shadowed.set(p, true)
+  }
+  match this_val {
+    Some(tv) => {
+      local_vars.set("this", tv)
+      shadowed.set("this", true)
+    }
+    None => ()
+  }
+  let call_env : DataEnv = { vars: local_vars, system_vars: local_sys, }
+  let toks = tokenize_js(body_src)
+  let ev : JsEval = {
+    toks,
+    pos: 0,
+    env: call_env,
+    in_fn: self.in_fn,
+    returned: None,
+  }
+  while ev.peek() != Eof && ev.returned is None {
+    ev.exec_stmt()
+  }
+  // Propagate mutations to non-shadowed outer variables back to caller scope
+  for k, v in call_env.vars {
+    if shadowed.get(k) is None && self.env.vars.get(k) is Some(_) {
+      self.env.vars.set(k, v)
+    }
+  }
+  ev.returned.unwrap_or(DUndefined)
+}
+
+///|
 fn JsEval::exec_stmt(self : JsEval) -> Unit raise ScxmlError {
+  if self.returned is Some(_) {
+    return
+  }
   while self.peek() == Semi {
     ignore(self.advance())
   }
@@ -739,6 +900,28 @@ fn JsEval::exec_stmt(self : JsEval) -> Unit raise ScxmlError {
     return
   }
   match self.peek() {
+    Ident("function") => {
+      ignore(self.advance())
+      let (opt_name, fn_val) = self.parse_function_after_kw()
+      match opt_name {
+        Some(fname) => self.env.declare_var(fname, fn_val)
+        None => ()
+      }
+    }
+    Ident("return") => {
+      ignore(self.advance())
+      let ret_val = if self.peek() == Semi ||
+        self.peek() == RBrace ||
+        self.peek() == Eof {
+        DUndefined
+      } else {
+        self.parse_assign()
+      }
+      if self.peek() == Semi {
+        ignore(self.advance())
+      }
+      self.returned = Some(ret_val)
+    }
     Ident("var") | Ident("let") | Ident("const") => {
       ignore(self.advance())
       while true {
@@ -785,10 +968,12 @@ fn JsEval::exec_stmt(self : JsEval) -> Unit raise ScxmlError {
     }
     LBrace => {
       ignore(self.advance())
-      while self.peek() != RBrace && self.peek() != Eof {
+      while self.peek() != RBrace && self.peek() != Eof && self.returned is None {
         self.exec_stmt()
       }
-      self.expect(RBrace)
+      if self.returned is None {
+        self.expect(RBrace)
+      }
     }
     _ => {
       ignore(self.parse_assign())
@@ -803,10 +988,12 @@ fn JsEval::exec_stmt(self : JsEval) -> Unit raise ScxmlError {
 fn JsEval::exec_stmt_or_block(self : JsEval) -> Unit raise ScxmlError {
   if self.peek() == LBrace {
     ignore(self.advance())
-    while self.peek() != RBrace && self.peek() != Eof {
+    while self.peek() != RBrace && self.peek() != Eof && self.returned is None {
       self.exec_stmt()
     }
-    self.expect(RBrace)
+    if self.returned is None {
+      self.expect(RBrace)
+    }
   } else {
     self.exec_stmt()
   }
@@ -841,6 +1028,40 @@ fn JsEval::skip_stmt_or_block(self : JsEval) -> Unit {
 ///|
 fn JsEval::parse_assign(self : JsEval) -> DmValue raise ScxmlError {
   let saved = self.pos
+  // Detect property assignment `obj.prop = expr` (e.g. `this.bar = 0`)
+  match self.peek() {
+    Ident(obj_name) =>
+      if self.pos + 3 < self.toks.length() && self.toks[self.pos + 1] == Dot {
+        match (self.toks[self.pos + 2], self.toks[self.pos + 3]) {
+          (Ident(prop), Eq) => {
+            if is_system_var(obj_name) {
+              raise ScxmlError::new(
+                ExprError,
+                "cannot mutate system variable '\{obj_name}'",
+              )
+            }
+            ignore(self.advance())
+            ignore(self.advance())
+            ignore(self.advance())
+            ignore(self.advance())
+            let rhs = self.parse_assign()
+            match self.env.get(obj_name) {
+              Some(DObject(map)) => {
+                map.set(prop, rhs)
+                return rhs
+              }
+              _ =>
+                raise ScxmlError::new(
+                  ExprError,
+                  "cannot assign property '\{prop}' on '\{obj_name}'",
+                )
+            }
+          }
+          _ => ()
+        }
+      }
+    _ => ()
+  }
   // Detect simple assignment `ident = expr` or `ident += expr`
   match self.peek() {
     Ident(name) => {
@@ -1150,7 +1371,23 @@ fn JsEval::parse_unary(self : JsEval) -> DmValue raise ScxmlError {
             _ => DArray(args)
           }
         "Object" => DObject(Map([]))
-        _ => DObject(Map([]))
+        _ =>
+          match self.env.get(ctor) {
+            Some(DFunc(params, body_src)) => {
+              let instance = DObject(Map([]))
+              let ret = self.invoke_dfunc(
+                params,
+                body_src,
+                args,
+                Some(instance),
+              )
+              match ret {
+                DObject(_) => ret
+                _ => instance
+              }
+            }
+            _ => DObject(Map([]))
+          }
       }
     }
     PlusPlus => {
@@ -1193,7 +1430,7 @@ fn JsEval::parse_postfix(self : JsEval) -> DmValue raise ScxmlError {
       } else {
         Eof
       }
-      if next_tok == LParen {
+      if name != "function" && next_tok == LParen {
         ignore(self.advance())
         let args = self.parse_call_args()
         self.eval_global_call(name, args)
@@ -1264,6 +1501,18 @@ fn JsEval::parse_postfix(self : JsEval) -> DmValue raise ScxmlError {
         self.expect(RBrack)
         val = get_index(val, key)
       }
+      LParen => {
+        let args = self.parse_call_args()
+        match val {
+          DFunc(params, body_src) =>
+            val = self.invoke_dfunc(params, body_src, args, None)
+          _ =>
+            raise ScxmlError::new(
+              ExprError,
+              "TypeError: value is not a function",
+            )
+        }
+      }
       _ => break
     }
   }
@@ -1297,6 +1546,10 @@ fn JsEval::parse_primary(self : JsEval) -> DmValue raise ScxmlError {
     Ident("undefined") => DUndefined
     Ident("NaN") => DNumber(0.0 / 0.0)
     Ident("Infinity") => DNumber(1.0 / 0.0)
+    Ident("function") => {
+      let (_, fn_val) = self.parse_function_after_kw()
+      fn_val
+    }
     Ident(name) =>
       match self.env.get(name) {
         Some(v) => v
@@ -1404,7 +1657,12 @@ fn JsEval::eval_global_call(
         [a, ..] => DBool(a.to_number().is_nan())
         [] => DBool(true)
       }
-    _ => raise ScxmlError::new(ExprError, "unknown function '\{name}'")
+    _ =>
+      match self.env.get(name) {
+        Some(DFunc(params, body_src)) =>
+          self.invoke_dfunc(params, body_src, args, None)
+        _ => raise ScxmlError::new(ExprError, "unknown function '\{name}'")
+      }
   }
 }
 
@@ -1568,8 +1826,45 @@ fn eval_method_call(
       }
       DString(s.clamped_view(start=lo, end=hi).to_owned())
     }
+    (DObject(map), "getAttribute") => {
+      let attr_name = if args.is_empty() { "" } else { args[0].to_js_string() }
+      match map.get("__xml_attrs__") {
+        Some(DObject(attrs)) => attrs.get(attr_name).unwrap_or(DNull)
+        _ => DNull
+      }
+    }
+    (DObject(map), "getElementsByTagName") => {
+      let target_tag = if args.is_empty() { "" } else { args[0].to_js_string() }
+      let out : Array[DmValue] = []
+      collect_xml_by_tag(map, target_tag, out)
+      DArray(out)
+    }
     (v, "toString") => DString(v.to_js_string())
     _ => raise ScxmlError::new(ExprError, "unsupported method '\{meth}'")
+  }
+}
+
+///|
+fn collect_xml_by_tag(
+  node : Map[String, DmValue],
+  tag : String,
+  out : Array[DmValue],
+) -> Unit {
+  match node.get("__xml_children__") {
+    Some(DArray(children)) =>
+      for ch in children {
+        match ch {
+          DObject(ch_map) => {
+            match ch_map.get("__xml_tag__") {
+              Some(DString(t)) if tag == "*" || t == tag => out.push(ch)
+              _ => ()
+            }
+            collect_xml_by_tag(ch_map, tag, out)
+          }
+          _ => ()
+        }
+      }
+    _ => ()
   }
 }
 

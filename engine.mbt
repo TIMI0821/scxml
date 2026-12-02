@@ -709,6 +709,17 @@ fn Interpreter::launch_invoke(
         er => Err(er)
       }
       match r {
+        Ok(DObject(m)) =>
+          match m.get("__xml_raw__") {
+            Some(DString(xml_s)) =>
+              Ok(parse_scxml(xml_s)) catch {
+                er => Err(er)
+              }
+            _ =>
+              Ok(parse_scxml(DObject(m).to_js_string())) catch {
+                er => Err(er)
+              }
+          }
         Ok(v) => Ok(parse_scxml(v.to_js_string())) catch { er => Err(er) }
         Err(er) => Err(er)
       }
@@ -1791,6 +1802,51 @@ fn Interpreter::eval_param(self : Interpreter, p : Param) -> DmValue? {
 }
 
 ///|
+fn normalize_scxml_space(s : String) -> String {
+  let buf = StringBuilder()
+  let mut in_space = false
+  let mut started = false
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s[i]
+    let is_ws = c == ' ' || c == '\t' || c == '\n' || c == '\r'
+    if is_ws {
+      if started {
+        in_space = true
+      }
+    } else {
+      if in_space {
+        buf.write_char(' ')
+        in_space = false
+      }
+      started = true
+      buf.write_char(c.unsafe_to_char())
+    }
+  }
+  buf.to_string()
+}
+
+///|
+fn xml_element_to_dom_value(el : XmlElement) -> DmValue {
+  let obj : Map[String, DmValue] = Map([])
+  obj.set("__xml_tag__", DString(el.local_name()))
+  obj.set("__xml_raw__", DString(el.to_xml_string()))
+  obj.set("tagName", DString(el.local_name()))
+  let attrs : Map[String, DmValue] = Map([])
+  for a in el.attrs {
+    attrs.set(a.name, DString(a.value))
+  }
+  obj.set("__xml_attrs__", DObject(attrs))
+  let children : Array[DmValue] = []
+  for ch in el.child_elements() {
+    children.push(xml_element_to_dom_value(ch))
+  }
+  obj.set("__xml_children__", DArray(children))
+  obj.set("childNodes", DArray(children))
+  obj.set("textContent", DString(el.text_content()))
+  DObject(obj)
+}
+
+///|
 fn Interpreter::eval_content_spec(
   self : Interpreter,
   c : ContentSpec,
@@ -1809,16 +1865,16 @@ fn Interpreter::eval_content_spec(
       }
     }
     TextContent(s) => {
-      // If text looks like JSON literal (number/bool/array/object), parse it; else string
+      // If text looks like JSON literal (number/bool/array/object), parse it; else W3C space-normalized string
       let jres : Result[Json, Error] = Ok(@json.parse(s)) catch {
         er => Err(er)
       }
       match jres {
         Ok(j) => DmValue::from_json(j)
-        Err(_) => DString(s)
+        Err(_) => DString(normalize_scxml_space(s))
       }
     }
-    XmlContent(el) => DString(el.to_xml_string())
+    XmlContent(el) => xml_element_to_dom_value(el)
   }
 }
 
