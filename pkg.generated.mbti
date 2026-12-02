@@ -1,0 +1,395 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "TIMI0821/scxml"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn assign_location(String, DmValue, DataEnv, (String) -> Bool) -> Unit raise ScxmlError
+
+pub fn escape_xml_attr(String) -> String
+
+pub fn eval_expr(String, DataEnv, (String) -> Bool) -> DmValue raise ScxmlError
+
+pub fn event_name_matches(Array[String], String) -> Bool
+
+pub fn exec_script(String, DataEnv, (String) -> Bool) -> Unit raise ScxmlError
+
+pub fn extract_event_alphabet(ScxmlDoc) -> Array[String]
+
+pub fn find_shortest_path(ScxmlDoc, String, events? : Array[String], max_states? : Int32) -> Array[String]?
+
+pub fn from_xstate_json(@json.Json) -> ScxmlDoc raise ScxmlError
+
+pub fn is_system_var(String) -> Bool
+
+pub fn is_valid(ScxmlDoc) -> Bool
+
+pub fn model_check(ScxmlDoc, events? : Array[String], max_states? : Int32, safety_cond? : String?) -> ModelCheckReport
+
+pub fn parse(String) -> ScxmlDoc raise ScxmlError
+
+pub fn parse_delay_ms(String) -> Int64?
+
+pub fn parse_scxml(String) -> ScxmlDoc raise ScxmlError
+
+pub fn parse_scxml_element(XmlElement) -> ScxmlDoc raise ScxmlError
+
+pub fn parse_xml(String) -> XmlElement raise ScxmlError
+
+pub fn parse_xstate_json(String) -> ScxmlDoc raise ScxmlError
+
+pub fn run_events(String, Array[String]) -> Interpreter raise ScxmlError
+
+pub fn start(String, session_id? : String, record_trace? : Bool) -> Interpreter raise ScxmlError
+
+pub fn start_xstate(String, session_id? : String) -> Interpreter raise ScxmlError
+
+pub fn to_dot(ScxmlDoc, active? : Array[String]) -> String
+
+pub fn to_mermaid(ScxmlDoc, active? : Array[String]) -> String
+
+pub fn to_scxml_xml(ScxmlDoc) -> String
+
+pub fn to_svg(ScxmlDoc, active? : Array[String]) -> String
+
+pub fn to_xstate_json(ScxmlDoc) -> @json.Json
+
+pub fn validate(ScxmlDoc) -> Array[ValidationDiagnostic]
+
+pub fn verify_legal_configuration(ScxmlDoc, Array[String]) -> Array[String]
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror ScxmlError {
+  ScxmlError(kind~ : ScxmlErrorKind, message~ : String, span~ : Span?)
+}
+pub fn ScxmlError::new(ScxmlErrorKind, String, span? : Span?) -> Self
+pub fn ScxmlError::to_string(Self) -> String
+pub impl Show for ScxmlError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum BindingMode {
+  EarlyBinding
+  LateBinding
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ContentSpec {
+  ExprContent(String)
+  TextContent(String)
+  XmlContent(XmlElement)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Counterexample {
+  reason : String
+  event_trace : Array[String]
+  leaf_states : Array[String]
+  all_active_states : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DataDecl {
+  id : String
+  expr : String?
+  src : String?
+  content : ContentSpec?
+}
+
+pub struct DataEnv {
+  vars : Map[String, DmValue]
+  system_vars : Map[String, DmValue]
+}
+pub fn DataEnv::clone_env(Self) -> Self
+pub fn DataEnv::declare_var(Self, String, DmValue) -> Unit
+pub fn DataEnv::get(Self, String) -> DmValue?
+pub fn DataEnv::new() -> Self
+pub fn DataEnv::set_system(Self, String, DmValue) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DatamodelKind {
+  NullDatamodel
+  EcmaScriptDatamodel
+  CustomDatamodel(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DmValue {
+  DUndefined
+  DNull
+  DBool(Bool)
+  DNumber(Double)
+  DString(String)
+  DArray(Array[DmValue])
+  DObject(Map[String, DmValue])
+  DFunc(Array[String], String)
+}
+pub fn DmValue::clone_val(Self) -> Self
+pub fn DmValue::from_json(@json.Json) -> Self
+pub fn DmValue::is_truthy(Self) -> Bool
+pub fn DmValue::to_js_string(Self) -> String
+pub fn DmValue::to_json(Self) -> @json.Json
+pub fn DmValue::to_number(Self) -> Double
+pub fn DmValue::typeof_str(Self) -> String
+pub impl Show for DmValue
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DoneData {
+  params : Array[Param]
+  content : ContentSpec?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Event {
+  name : String
+  event_type : String
+  sendid : String?
+  origin : String?
+  origintype : String?
+  invokeid : String?
+  data : DmValue
+}
+pub fn Event::external(String, data? : DmValue) -> Self
+pub fn Event::internal(String, data? : DmValue) -> Self
+pub fn Event::platform(String, data? : DmValue) -> Self
+pub fn Event::to_dm_value(Self) -> DmValue
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Executable {
+  Raise(event~ : String)
+  Send(event~ : String?, eventexpr~ : String?, target~ : String?, targetexpr~ : String?, send_type~ : String?, typeexpr~ : String?, id~ : String?, idlocation~ : String?, delay~ : String?, delayexpr~ : String?, namelist~ : Array[String], params~ : Array[Param], content~ : ContentSpec?)
+  Cancel(sendid~ : String?, sendidexpr~ : String?)
+  Log(label~ : String?, expr~ : String?)
+  Assign(location~ : String, expr~ : String?, content~ : ContentSpec?)
+  If(branches~ : Array[(String, Array[Executable])], else_body~ : Array[Executable])
+  ForEach(array_expr~ : String, item~ : String, index~ : String?, body~ : Array[Executable])
+  Script(code~ : String)
+  Block(body~ : Array[Executable])
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HistoryKind {
+  Shallow
+  Deep
+}
+
+pub struct Interpreter {
+  doc : ScxmlDoc
+  session_id : String
+  env : DataEnv
+  logs : Array[LogEntry]
+  trace : Array[TraceStep]
+  mut running : Bool
+  mut now_ms : Int64
+  mut step_count : Int32
+  max_microsteps : Int32
+  record_trace : Bool
+  // private fields
+}
+pub fn Interpreter::active_leaf_states(Self) -> Array[String]
+pub fn Interpreter::active_states(Self) -> Array[String]
+pub fn Interpreter::advance_time(Self, Int64) -> Unit
+pub fn Interpreter::clone_state(Self) -> Self
+pub fn Interpreter::get_var(Self, String) -> DmValue?
+pub fn Interpreter::is_final(Self) -> Bool
+pub fn Interpreter::is_in(Self, String) -> Bool
+pub fn Interpreter::new(ScxmlDoc, session_id? : String, record_trace? : Bool, max_microsteps? : Int32) -> Self
+pub fn Interpreter::pending_timer_count(Self) -> Int32
+pub fn Interpreter::run_delayed_until_done(Self, max_ms? : Int64) -> Unit
+pub fn Interpreter::send(Self, String, data? : DmValue) -> Unit
+pub fn Interpreter::send_event(Self, Event) -> Unit
+pub fn Interpreter::start(Self) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InvokeSpec {
+  invoke_type : String
+  typeexpr : String?
+  src : String?
+  srcexpr : String?
+  id : String?
+  idlocation : String?
+  namelist : Array[String]
+  autoforward : Bool
+  params : Array[Param]
+  content : ContentSpec?
+  finalize : Array[Executable]
+  span : Span
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LogEntry {
+  label : String?
+  message : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ModelCheckReport {
+  explored_states : Int32
+  explored_edges : Int32
+  truncated : Bool
+  reachable_state_ids : Array[String]
+  unreachable_state_ids : Array[String]
+  deadlocks : Array[Counterexample]
+  invariant_violations : Array[Counterexample]
+  legal_config_violations : Array[String]
+}
+pub fn ModelCheckReport::is_clean(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Param {
+  name : String
+  expr : String?
+  location : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Position {
+  offset : Int32
+  line : Int32
+  column : Int32
+}
+pub fn Position::new(Int32, Int32, Int32) -> Self
+pub fn Position::zero() -> Self
+pub impl Show for Position
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ScxmlDoc {
+  name : String?
+  version : String
+  datamodel_kind : DatamodelKind
+  binding : BindingMode
+  initial : Array[String]
+  datamodel : Array[DataDecl]
+  scripts : Array[String]
+  states : Array[StateNode]
+  span : Span
+}
+pub fn ScxmlDoc::all_states(Self) -> Array[StateNode]
+pub fn ScxmlDoc::ancestors(Self, String) -> Array[String]
+pub fn ScxmlDoc::find_state(Self, String) -> StateNode?
+pub fn ScxmlDoc::is_descendant(Self, String, String) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScxmlErrorKind {
+  XmlError
+  ParseError
+  ValidationError
+  ExprError
+  RuntimeError
+  XStateError
+}
+pub impl Show for ScxmlErrorKind
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Severity {
+  Error
+  Warning
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Span {
+  start : Position
+  end : Position
+}
+pub fn Span::new(Position, Position) -> Self
+pub fn Span::zero() -> Self
+pub impl Show for Span
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StateKind {
+  Atomic
+  Compound
+  Parallel
+  Final
+  History(HistoryKind)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StateNode {
+  id : String
+  kind : StateKind
+  doc_order : Int32
+  parent_id : String?
+  initial_attr : Array[String]
+  initial_transition : Transition?
+  history_default : Transition?
+  datamodel : Array[DataDecl]
+  onentry : Array[Executable]
+  onexit : Array[Executable]
+  transitions : Array[Transition]
+  invokes : Array[InvokeSpec]
+  donedata : DoneData?
+  children : Array[StateNode]
+  span : Span
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TraceStep {
+  step_index : Int32
+  trigger_event : String?
+  exited : Array[String]
+  entered : Array[String]
+  fired_transitions : Array[Int32]
+  config_after : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Transition {
+  id : Int32
+  source : String
+  events : Array[String]
+  cond : String?
+  targets : Array[String]
+  trans_type : TransitionType
+  actions : Array[Executable]
+  span : Span
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TransitionType {
+  External
+  Internal
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ValidationDiagnostic {
+  severity : Severity
+  code : String
+  state_id : String?
+  message : String
+  span : Span?
+}
+pub impl Show for ValidationDiagnostic
+
+#derive(Eq, @debug.Debug)
+pub(all) struct XmlAttr {
+  name : String
+  value : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct XmlElement {
+  tag : String
+  attrs : Array[XmlAttr]
+  children : Array[XmlNode]
+  span : Span
+}
+pub fn XmlElement::attr(Self, String) -> String?
+pub fn XmlElement::child_elements(Self) -> Array[Self]
+pub fn XmlElement::local_name(Self) -> String
+pub fn XmlElement::text_content(Self) -> String
+pub fn XmlElement::to_xml_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum XmlNode {
+  Elem(XmlElement)
+  Text(String)
+}
+
+// Type aliases
+
+// Traits
