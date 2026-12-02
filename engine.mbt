@@ -26,10 +26,7 @@ pub(all) struct Event {
 }
 
 ///|
-pub fn Event::external(
-  name : String,
-  data? : DmValue = DUndefined,
-) -> Event {
+pub fn Event::external(name : String, data~ : DmValue = DUndefined) -> Event {
   {
     name,
     event_type: "external",
@@ -42,10 +39,7 @@ pub fn Event::external(
 }
 
 ///|
-pub fn Event::internal(
-  name : String,
-  data? : DmValue = DUndefined,
-) -> Event {
+pub fn Event::internal(name : String, data~ : DmValue = DUndefined) -> Event {
   {
     name,
     event_type: "internal",
@@ -58,10 +52,7 @@ pub fn Event::internal(
 }
 
 ///|
-pub fn Event::platform(
-  name : String,
-  data? : DmValue = DUndefined,
-) -> Event {
+pub fn Event::platform(name : String, data~ : DmValue = DUndefined) -> Event {
   {
     name,
     event_type: "platform",
@@ -103,11 +94,11 @@ pub fn Event::to_dm_value(self : Event) -> DmValue {
 ///|
 #derive(Eq, Debug)
 pub(all) struct TraceStep {
-  step_index : Int
+  step_index : Int32
   trigger_event : String?
   exited : Array[String]
   entered : Array[String]
-  fired_transitions : Array[Int]
+  fired_transitions : Array[Int32]
   config_after : Array[String]
 }
 
@@ -147,10 +138,10 @@ pub struct Interpreter {
   trace : Array[TraceStep]
   mut running : Bool
   mut now_ms : Int64
-  mut step_count : Int
-  max_microsteps : Int
+  mut step_count : Int32
+  max_microsteps : Int32
   record_trace : Bool
-  priv mut next_gen_id : Int
+  priv mut next_gen_id : Int32
   priv parent_outbox : Array[Event]
 }
 
@@ -159,9 +150,9 @@ pub struct Interpreter {
 /// Call `.start()` to enter initial states and execute the initial macrostep.
 pub fn Interpreter::new(
   doc : ScxmlDoc,
-  session_id? : String = "scxml-session-1",
-  record_trace? : Bool = true,
-  max_microsteps? : Int = 2000,
+  session_id~ : String = "scxml-session-1",
+  record_trace~ : Bool = true,
+  max_microsteps~ : Int32 = 2000,
 ) -> Interpreter {
   let state_map : Map[String, StateNode] = Map([])
   for s in doc.all_states() {
@@ -346,7 +337,10 @@ fn Interpreter::init_system_vars(self : Interpreter) -> Unit {
   let scxml_io : Map[String, DmValue] = Map([])
   scxml_io.set("location", DString("#_scxml_\{self.session_id}"))
   let ioprocs : Map[String, DmValue] = Map([])
-  ioprocs.set("http://www.w3.org/TR/scxml/#SCXMLEventProcessor", DObject(scxml_io))
+  ioprocs.set(
+    "http://www.w3.org/TR/scxml/#SCXMLEventProcessor",
+    DObject(scxml_io),
+  )
   ioprocs.set("scxml", DObject(scxml_io))
   self.env.set_system("_ioprocessors", DObject(ioprocs))
 }
@@ -386,9 +380,7 @@ fn Interpreter::init_data_decls(
     }
     match d.expr {
       Some(expr_str) => {
-        let res : Result[DmValue, ScxmlError] = try
-          Ok(self.eval_dm_expr(expr_str))
-        catch {
+        let res : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(expr_str)) catch {
           e => Err(e)
         }
         match res {
@@ -426,7 +418,7 @@ pub fn Interpreter::send_event(self : Interpreter, ev : Event) -> Unit {
 pub fn Interpreter::send(
   self : Interpreter,
   name : String,
-  data? : DmValue = DUndefined,
+  data~ : DmValue = DUndefined,
 ) -> Unit {
   self.send_event(Event::external(name, data~))
 }
@@ -466,7 +458,7 @@ pub fn Interpreter::advance_time(self : Interpreter, delta_ms : Int64) -> Unit {
 /// up to `max_ms` (useful for running W3C IRP tests with `<send delay="1s"/>`).
 pub fn Interpreter::run_delayed_until_done(
   self : Interpreter,
-  max_ms? : Int64 = 10000L,
+  max_ms~ : Int64 = 10000L,
 ) -> Unit {
   let limit = self.now_ms + max_ms
   while self.running && !self.delayed_sends.is_empty() {
@@ -491,7 +483,7 @@ pub fn Interpreter::run_delayed_until_done(
 
 ///|
 /// Returns the number of pending delayed `<send>` timers.
-pub fn Interpreter::pending_timer_count(self : Interpreter) -> Int {
+pub fn Interpreter::pending_timer_count(self : Interpreter) -> Int32 {
   self.delayed_sends.length()
 }
 
@@ -523,10 +515,11 @@ fn Interpreter::run_macrostep_and_drain(self : Interpreter) -> Unit {
     }
     let ext_ev = self.external_queue.remove(0)
 
+    self.env.set_system("_event", ext_ev.to_dm_value())
+
     // Handle W3C `cancel.invoke` / child finalize & autoforward
     self.handle_external_event_for_invokes(ext_ev)
 
-    self.env.set_system("_event", ext_ev.to_dm_value())
     let enabled = self.select_transitions(ext_ev)
     if !enabled.is_empty() {
       self.microstep(enabled, Some(ext_ev.name))
@@ -599,7 +592,7 @@ fn Interpreter::launch_invoke(
   // Evaluate invoke type
   let eff_type = match inv.typeexpr {
     Some(te) => {
-      let r : Result[DmValue, ScxmlError] = try Ok(self.eval_dm_expr(te)) catch {
+      let r : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(te)) catch {
         e => Err(e)
       }
       match r {
@@ -618,23 +611,14 @@ fn Interpreter::launch_invoke(
   }
   // Extract inline SCXML child document from <content>
   let child_doc_res : Result[ScxmlDoc, ScxmlError] = match inv.content {
-    Some(XmlContent(el)) =>
-      try Ok(parse_scxml_element(el)) catch {
-        e => Err(e)
-      }
-    Some(TextContent(s)) =>
-      try Ok(parse_scxml(s)) catch {
-        e => Err(e)
-      }
+    Some(XmlContent(el)) => Ok(parse_scxml_element(el)) catch { e => Err(e) }
+    Some(TextContent(s)) => Ok(parse_scxml(s)) catch { e => Err(e) }
     Some(ExprContent(e)) => {
-      let r : Result[DmValue, ScxmlError] = try Ok(self.eval_dm_expr(e)) catch {
+      let r : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(e)) catch {
         er => Err(er)
       }
       match r {
-        Ok(v) =>
-          try Ok(parse_scxml(v.to_js_string())) catch {
-            er => Err(er)
-          }
+        Ok(v) => Ok(parse_scxml(v.to_js_string())) catch { er => Err(er) }
         Err(er) => Err(er)
       }
     }
@@ -689,7 +673,7 @@ fn Interpreter::collect_child_output(
 ) -> Unit {
   while !child.parent_outbox.is_empty() {
     let ev = child.parent_outbox.remove(0)
-    self.external_queue.push({ ..ev, invokeid: Some(inv_id) })
+    self.external_queue.push({ ..ev, invokeid: Some(inv_id), })
   }
   if !child.running {
     // Child reached top-level <final>: synthesize `done.invoke.<id>`
@@ -728,17 +712,31 @@ fn Interpreter::handle_external_event_for_invokes(
   self : Interpreter,
   ev : Event,
 ) -> Unit {
+  // 1. Run `<finalize>` if this event originated from an invoked session
+  //    (including `done.invoke.<id>` after the child has already terminated).
+  match ev.invokeid {
+    Some(src_inv_id) =>
+      match self.invoke_specs.get(src_inv_id) {
+        Some(spec) => {
+          if !spec.finalize.is_empty() {
+            self.execute_actions(spec.finalize)
+          }
+          if ev.name == "done.invoke.\{src_inv_id}" {
+            self.invoke_specs.remove(src_inv_id)
+          }
+        }
+        None => ()
+      }
+    None => ()
+  }
+  // 2. Autoforward external events to currently running invoked children
   let ids : Array[String] = []
   for k, _ in self.invoked_children {
     ids.push(k)
   }
   for inv_id in ids {
     match self.invoke_specs.get(inv_id) {
-      Some(spec) => {
-        if ev.invokeid == Some(inv_id) && !spec.finalize.is_empty() {
-          self.env.set_system("_event", ev.to_dm_value())
-          self.execute_actions(spec.finalize)
-        }
+      Some(spec) =>
         if spec.autoforward && ev.invokeid != Some(inv_id) {
           match self.invoked_children.get(inv_id) {
             Some(child) => {
@@ -748,7 +746,6 @@ fn Interpreter::handle_external_event_for_invokes(
             None => ()
           }
         }
-      }
       None => ()
     }
   }
@@ -789,7 +786,10 @@ fn Interpreter::extract_final_donedata(self : Interpreter) -> DmValue {
 
 ///|
 /// W3C Appendix D `nameMatch(eventDescriptors, eventName)`.
-pub fn event_name_matches(descriptors : Array[String], event_name : String) -> Bool {
+pub fn event_name_matches(
+  descriptors : Array[String],
+  event_name : String,
+) -> Bool {
   for raw_desc in descriptors {
     if raw_desc == "*" {
       return true
@@ -887,7 +887,7 @@ fn Interpreter::remove_conflicting_transitions(
   let filtered : Array[Transition] = []
   for t1 in enabled {
     let mut t1_preempted = false
-    let to_remove : Array[Int] = []
+    let to_remove : Array[Int32] = []
     let exit_t1 = self.compute_exit_set([t1])
     for t2 in filtered {
       let exit_t2 = self.compute_exit_set([t2])
@@ -931,7 +931,7 @@ fn Interpreter::microstep(
   let entered = self.enter_states(enabled, trigger)
   self.step_count += 1
   if self.record_trace {
-    let tids : Array[Int] = []
+    let tids : Array[Int32] = []
     for tr in enabled {
       tids.push(tr.id)
     }
@@ -1073,7 +1073,10 @@ fn Interpreter::get_transition_domain(
 }
 
 ///|
-fn Interpreter::find_lcca(self : Interpreter, state_ids : Array[String]) -> String? {
+fn Interpreter::find_lcca(
+  self : Interpreter,
+  state_ids : Array[String],
+) -> String? {
   if state_ids.is_empty() {
     return None
   }
@@ -1166,10 +1169,7 @@ fn Interpreter::enter_states(
   let default_history_content : Map[String, Array[Executable]] = Map([])
 
   self.compute_entry_set(
-    enabled,
-    states_to_enter,
-    states_for_default_entry,
-    default_history_content,
+    enabled, states_to_enter, states_for_default_entry, default_history_content,
   )
   self.sort_entry_order(states_to_enter)
 
@@ -1251,20 +1251,13 @@ fn Interpreter::compute_entry_set(
   for tr in transitions {
     for tid in tr.targets {
       self.add_descendant_states_to_enter(
-        tid,
-        states_to_enter,
-        states_for_default_entry,
-        default_history_content,
+        tid, states_to_enter, states_for_default_entry, default_history_content,
       )
     }
     let ancestor = self.get_transition_domain(tr)
     for s in self.get_effective_target_states(tr) {
       self.add_ancestor_states_to_enter(
-        s,
-        ancestor,
-        states_to_enter,
-        states_for_default_entry,
-        default_history_content,
+        s, ancestor, states_to_enter, states_for_default_entry, default_history_content,
       )
     }
   }
@@ -1287,10 +1280,7 @@ fn Interpreter::add_descendant_states_to_enter(
             Some(saved) if !saved.is_empty() => {
               for s in saved {
                 self.add_descendant_states_to_enter(
-                  s,
-                  states_to_enter,
-                  states_for_default_entry,
-                  default_history_content,
+                  s, states_to_enter, states_for_default_entry, default_history_content,
                 )
               }
               for s in saved {
@@ -1307,15 +1297,13 @@ fn Interpreter::add_descendant_states_to_enter(
               match st.history_default {
                 Some(def_tr) => {
                   match st.parent_id {
-                    Some(pid) => default_history_content.set(pid, def_tr.actions)
+                    Some(pid) =>
+                      default_history_content.set(pid, def_tr.actions)
                     None => ()
                   }
                   for s in def_tr.targets {
                     self.add_descendant_states_to_enter(
-                      s,
-                      states_to_enter,
-                      states_for_default_entry,
-                      default_history_content,
+                      s, states_to_enter, states_for_default_entry, default_history_content,
                     )
                   }
                   for s in def_tr.targets {
@@ -1335,9 +1323,7 @@ fn Interpreter::add_descendant_states_to_enter(
                         Some(par) =>
                           for init_t in self.get_initial_targets(par) {
                             self.add_descendant_states_to_enter(
-                              init_t,
-                              states_to_enter,
-                              states_for_default_entry,
+                              init_t, states_to_enter, states_for_default_entry,
                               default_history_content,
                             )
                           }
@@ -1357,10 +1343,7 @@ fn Interpreter::add_descendant_states_to_enter(
           let init_targets = self.get_initial_targets(st)
           for s in init_targets {
             self.add_descendant_states_to_enter(
-              s,
-              states_to_enter,
-              states_for_default_entry,
-              default_history_content,
+              s, states_to_enter, states_for_default_entry, default_history_content,
             )
           }
           for s in init_targets {
@@ -1568,7 +1551,7 @@ fn Interpreter::is_descendant_id(
 }
 
 ///|
-fn Interpreter::doc_order_of(self : Interpreter, state_id : String) -> Int {
+fn Interpreter::doc_order_of(self : Interpreter, state_id : String) -> Int32 {
   match self.state_map.get(state_id) {
     Some(st) => st.doc_order
     None => 0
@@ -1592,7 +1575,10 @@ fn Interpreter::sort_exit_order(
 }
 
 ///|
-fn Interpreter::eval_dm_expr(self : Interpreter, src : String) -> DmValue raise ScxmlError {
+fn Interpreter::eval_dm_expr(
+  self : Interpreter,
+  src : String,
+) -> DmValue raise ScxmlError {
   eval_expr(src, self.env, fn(id) { self.is_in(id) })
 }
 
@@ -1601,7 +1587,7 @@ fn Interpreter::eval_condition(self : Interpreter, cond : String?) -> Bool {
   match cond {
     None => true
     Some(c) => {
-      let res : Result[DmValue, ScxmlError] = try Ok(self.eval_dm_expr(c)) catch {
+      let res : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(c)) catch {
         e => Err(e)
       }
       match res {
@@ -1617,9 +1603,9 @@ fn Interpreter::eval_condition(self : Interpreter, cond : String?) -> Bool {
 
 ///|
 fn Interpreter::run_script(self : Interpreter, code : String) -> Unit {
-  let res : Result[Unit, ScxmlError] = try
-    Ok(exec_script(code, self.env, fn(id) { self.is_in(id) }))
-  catch {
+  let res : Result[Unit, ScxmlError] = Ok(
+    exec_script(code, self.env, fn(id) { self.is_in(id) }),
+  ) catch {
     e => Err(e)
   }
   match res {
@@ -1634,9 +1620,9 @@ fn Interpreter::do_assign_location(
   location : String,
   val : DmValue,
 ) -> Unit {
-  let res : Result[Unit, ScxmlError] = try
-    Ok(assign_location(location, val, self.env, fn(id) { self.is_in(id) }))
-  catch {
+  let res : Result[Unit, ScxmlError] = Ok(
+    assign_location(location, val, self.env, fn(id) { self.is_in(id) }),
+  ) catch {
     e => Err(e)
   }
   match res {
@@ -1647,7 +1633,9 @@ fn Interpreter::do_assign_location(
 
 ///|
 fn Interpreter::raise_execution_error(self : Interpreter, msg : String) -> Unit {
-  self.internal_queue.push(Event::platform("error.execution", data=DString(msg)))
+  self.internal_queue.push(
+    Event::platform("error.execution", data=DString(msg)),
+  )
 }
 
 ///|
@@ -1661,7 +1649,7 @@ fn Interpreter::raise_comm_error(self : Interpreter, msg : String) -> Unit {
 fn Interpreter::eval_param(self : Interpreter, p : Param) -> DmValue? {
   match p.expr {
     Some(e) => {
-      let res : Result[DmValue, ScxmlError] = try Ok(self.eval_dm_expr(e)) catch {
+      let res : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(e)) catch {
         er => Err(er)
       }
       match res {
@@ -1675,9 +1663,7 @@ fn Interpreter::eval_param(self : Interpreter, p : Param) -> DmValue? {
     None =>
       match p.location {
         Some(loc) => {
-          let res : Result[DmValue, ScxmlError] = try
-            Ok(self.eval_dm_expr(loc))
-          catch {
+          let res : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(loc)) catch {
             er => Err(er)
           }
           match res {
@@ -1694,10 +1680,13 @@ fn Interpreter::eval_param(self : Interpreter, p : Param) -> DmValue? {
 }
 
 ///|
-fn Interpreter::eval_content_spec(self : Interpreter, c : ContentSpec) -> DmValue {
+fn Interpreter::eval_content_spec(
+  self : Interpreter,
+  c : ContentSpec,
+) -> DmValue {
   match c {
     ExprContent(e) => {
-      let res : Result[DmValue, ScxmlError] = try Ok(self.eval_dm_expr(e)) catch {
+      let res : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(e)) catch {
         er => Err(er)
       }
       match res {
@@ -1710,7 +1699,7 @@ fn Interpreter::eval_content_spec(self : Interpreter, c : ContentSpec) -> DmValu
     }
     TextContent(s) => {
       // If text looks like JSON literal (number/bool/array/object), parse it; else string
-      let jres : Result[Json, Error] = try Ok(@json.parse(s)) catch {
+      let jres : Result[Json, Error] = Ok(@json.parse(s)) catch {
         er => Err(er)
       }
       match jres {
@@ -1753,9 +1742,7 @@ fn Interpreter::execute_actions(
       Log(label~, expr~) => {
         let msg = match expr {
           Some(e) => {
-            let res : Result[DmValue, ScxmlError] = try
-              Ok(self.eval_dm_expr(e))
-            catch {
+            let res : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(e)) catch {
               er => Err(er)
             }
             match res {
@@ -1768,14 +1755,12 @@ fn Interpreter::execute_actions(
           }
           None => ""
         }
-        self.logs.push({ label, message: msg })
+        self.logs.push({ label, message: msg, })
       }
       Assign(location~, expr~, content~) => {
         let val_opt : DmValue? = match expr {
           Some(e) => {
-            let res : Result[DmValue, ScxmlError] = try
-              Ok(self.eval_dm_expr(e))
-            catch {
+            let res : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(e)) catch {
               er => Err(er)
             }
             match res {
@@ -1820,9 +1805,9 @@ fn Interpreter::execute_actions(
           self.raise_execution_error("foreach cannot bind system variable")
           continue
         }
-        let arr_res : Result[DmValue, ScxmlError] = try
-          Ok(self.eval_dm_expr(array_expr))
-        catch {
+        let arr_res : Result[DmValue, ScxmlError] = Ok(
+          self.eval_dm_expr(array_expr),
+        ) catch {
           er => Err(er)
         }
         match arr_res {
@@ -1853,8 +1838,7 @@ fn Interpreter::execute_actions(
               self.execute_actions(body)
             }
           }
-          Ok(_) =>
-            self.raise_execution_error("foreach target is not iterable")
+          Ok(_) => self.raise_execution_error("foreach target is not iterable")
         }
       }
       Script(code~) => self.run_script(code)
@@ -1864,9 +1848,7 @@ fn Interpreter::execute_actions(
           None =>
             match sendidexpr {
               Some(e) => {
-                let res : Result[DmValue, ScxmlError] = try
-                  Ok(self.eval_dm_expr(e))
-                catch {
+                let res : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(e)) catch {
                   er => Err(er)
                 }
                 match res {
@@ -1912,8 +1894,8 @@ fn Interpreter::execute_actions(
         content~,
       ) =>
         self.exec_send(
-          event, eventexpr, target, targetexpr, send_type, typeexpr, id,
-          idlocation, delay, delayexpr, namelist, params, content,
+          event, eventexpr, target, targetexpr, send_type, typeexpr, id, idlocation,
+          delay, delayexpr, namelist, params, content,
         )
     }
   }
@@ -1939,7 +1921,7 @@ fn Interpreter::exec_send(
   // 1. Validate send type
   let eff_type : String = match typeexpr {
     Some(te) => {
-      let r : Result[DmValue, ScxmlError] = try Ok(self.eval_dm_expr(te)) catch {
+      let r : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(te)) catch {
         e => Err(e)
       }
       match r {
@@ -1968,9 +1950,7 @@ fn Interpreter::exec_send(
     None =>
       match eventexpr {
         Some(ee) => {
-          let r : Result[DmValue, ScxmlError] = try
-            Ok(self.eval_dm_expr(ee))
-          catch {
+          let r : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(ee)) catch {
             e => Err(e)
           }
           match r {
@@ -1991,9 +1971,7 @@ fn Interpreter::exec_send(
     None =>
       match targetexpr {
         Some(te) => {
-          let r : Result[DmValue, ScxmlError] = try
-            Ok(self.eval_dm_expr(te))
-          catch {
+          let r : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(te)) catch {
             e => Err(e)
           }
           match r {
@@ -2034,9 +2012,7 @@ fn Interpreter::exec_send(
     None =>
       match delayexpr {
         Some(de) => {
-          let r : Result[DmValue, ScxmlError] = try
-            Ok(self.eval_dm_expr(de))
-          catch {
+          let r : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(de)) catch {
             e => Err(e)
           }
           match r {
@@ -2126,7 +2102,8 @@ fn Interpreter::deliver_send_event(
 ) -> Unit {
   match target {
     None => self.external_queue.push(ev)
-    Some("#_internal") => self.internal_queue.push({ ..ev, event_type: "internal" })
+    Some("#_internal") =>
+      self.internal_queue.push({ ..ev, event_type: "internal", })
     Some("#_parent") => self.parent_outbox.push(ev)
     Some(t) =>
       if t == "#_scxml_\{self.session_id}" {
@@ -2138,8 +2115,7 @@ fn Interpreter::deliver_send_event(
             child.send_event(ev)
             self.collect_child_output(child_id, child)
           }
-          None =>
-            self.raise_comm_error("unknown send target '\{t}'")
+          None => self.raise_comm_error("unknown send target '\{t}'")
         }
       } else {
         self.raise_comm_error("unreachable send target '\{t}'")
@@ -2163,9 +2139,9 @@ pub fn parse_delay_ms(raw : String) -> Int64? {
   } else {
     return None
   }
-  let res : Result[Double, Error] = try
-    Ok(@string.parse_double(num_part.trim().to_owned()))
-  catch {
+  let res : Result[Double, Error] = Ok(
+    @string.parse_double(num_part.trim().to_owned()),
+  ) catch {
     e => Err(e)
   }
   match res {
@@ -2175,7 +2151,7 @@ pub fn parse_delay_ms(raw : String) -> Int64? {
 }
 
 ///|
-fn contains_transition(arr : Array[Transition], tid : Int) -> Bool {
+fn contains_transition(arr : Array[Transition], tid : Int32) -> Bool {
   for t in arr {
     if t.id == tid {
       return true

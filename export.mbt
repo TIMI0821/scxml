@@ -44,11 +44,335 @@ pub fn to_scxml_xml(doc : ScxmlDoc) -> String {
   if !doc.datamodel.is_empty() {
     write_datamodel_xml(doc.datamodel, buf, 1)
   }
+  for code in doc.scripts {
+    write_indent_xml(buf, 1)
+    buf.write_string("<script>")
+    buf.write_string(escape_xml_text(code))
+    buf.write_string("</script>\n")
+  }
   for s in doc.states {
     write_state_xml(s, buf, 1)
   }
   buf.write_string("</scxml>\n")
   buf.to_string()
+}
+
+///|
+fn escape_xml_text(s : String) -> String {
+  let buf = StringBuilder()
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s[i]
+    if c == '&' {
+      buf.write_string("&amp;")
+    } else if c == '<' {
+      buf.write_string("&lt;")
+    } else if c == '>' {
+      buf.write_string("&gt;")
+    } else {
+      buf.write_char(c.unsafe_to_char())
+    }
+  }
+  buf.to_string()
+}
+
+///|
+fn write_executable_xml(
+  ex : Executable,
+  buf : StringBuilder,
+  depth : Int32,
+) -> Unit {
+  write_indent_xml(buf, depth)
+  match ex {
+    Raise(event~) => {
+      buf.write_string("<raise event=\"")
+      buf.write_string(escape_xml_attr(event))
+      buf.write_string("\"/>\n")
+    }
+    Log(label~, expr~) => {
+      buf.write_string("<log")
+      match label {
+        Some(l) => {
+          buf.write_string(" label=\"")
+          buf.write_string(escape_xml_attr(l))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      match expr {
+        Some(e) => {
+          buf.write_string(" expr=\"")
+          buf.write_string(escape_xml_attr(e))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      buf.write_string("/>\n")
+    }
+    Assign(location~, expr~, content~) => {
+      buf.write_string("<assign location=\"")
+      buf.write_string(escape_xml_attr(location))
+      buf.write_char('"')
+      match expr {
+        Some(e) => {
+          buf.write_string(" expr=\"")
+          buf.write_string(escape_xml_attr(e))
+          buf.write_string("\"/>\n")
+        }
+        None =>
+          match content {
+            Some(TextContent(t)) => {
+              buf.write_char('>')
+              buf.write_string(escape_xml_text(t))
+              buf.write_string("</assign>\n")
+            }
+            Some(XmlContent(el)) => {
+              buf.write_string(">\n")
+              write_indent_xml(buf, depth + 1)
+              buf.write_string(el.to_xml_string())
+              buf.write_string("\n")
+              write_indent_xml(buf, depth)
+              buf.write_string("</assign>\n")
+            }
+            Some(ExprContent(e)) => {
+              buf.write_string(" expr=\"")
+              buf.write_string(escape_xml_attr(e))
+              buf.write_string("\"/>\n")
+            }
+            None => buf.write_string("/>\n")
+          }
+      }
+    }
+    Cancel(sendid~, sendidexpr~) => {
+      buf.write_string("<cancel")
+      match sendid {
+        Some(id) => {
+          buf.write_string(" sendid=\"")
+          buf.write_string(escape_xml_attr(id))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      match sendidexpr {
+        Some(e) => {
+          buf.write_string(" sendidexpr=\"")
+          buf.write_string(escape_xml_attr(e))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      buf.write_string("/>\n")
+    }
+    Send(
+      event~,
+      eventexpr~,
+      target~,
+      targetexpr~,
+      send_type~,
+      typeexpr~,
+      id~,
+      idlocation~,
+      delay~,
+      delayexpr~,
+      namelist~,
+      params~,
+      content~,
+    ) => {
+      buf.write_string("<send")
+      match event {
+        Some(v) => {
+          buf.write_string(" event=\"")
+          buf.write_string(escape_xml_attr(v))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      match eventexpr {
+        Some(v) => {
+          buf.write_string(" eventexpr=\"")
+          buf.write_string(escape_xml_attr(v))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      match target {
+        Some(v) => {
+          buf.write_string(" target=\"")
+          buf.write_string(escape_xml_attr(v))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      match targetexpr {
+        Some(v) => {
+          buf.write_string(" targetexpr=\"")
+          buf.write_string(escape_xml_attr(v))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      match send_type {
+        Some(v) => {
+          buf.write_string(" type=\"")
+          buf.write_string(escape_xml_attr(v))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      match typeexpr {
+        Some(v) => {
+          buf.write_string(" typeexpr=\"")
+          buf.write_string(escape_xml_attr(v))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      match id {
+        Some(v) => {
+          buf.write_string(" id=\"")
+          buf.write_string(escape_xml_attr(v))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      match idlocation {
+        Some(v) => {
+          buf.write_string(" idlocation=\"")
+          buf.write_string(escape_xml_attr(v))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      match delay {
+        Some(v) => {
+          buf.write_string(" delay=\"")
+          buf.write_string(escape_xml_attr(v))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      match delayexpr {
+        Some(v) => {
+          buf.write_string(" delayexpr=\"")
+          buf.write_string(escape_xml_attr(v))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      if !namelist.is_empty() {
+        buf.write_string(" namelist=\"")
+        buf.write_string(escape_xml_attr(join_spaces(namelist)))
+        buf.write_char('"')
+      }
+      if params.is_empty() && content is None {
+        buf.write_string("/>\n")
+      } else {
+        buf.write_string(">\n")
+        for p in params {
+          write_indent_xml(buf, depth + 1)
+          buf.write_string("<param name=\"")
+          buf.write_string(escape_xml_attr(p.name))
+          buf.write_char('"')
+          match p.expr {
+            Some(e) => {
+              buf.write_string(" expr=\"")
+              buf.write_string(escape_xml_attr(e))
+              buf.write_char('"')
+            }
+            None => ()
+          }
+          match p.location {
+            Some(l) => {
+              buf.write_string(" location=\"")
+              buf.write_string(escape_xml_attr(l))
+              buf.write_char('"')
+            }
+            None => ()
+          }
+          buf.write_string("/>\n")
+        }
+        match content {
+          Some(ExprContent(e)) => {
+            write_indent_xml(buf, depth + 1)
+            buf.write_string("<content expr=\"")
+            buf.write_string(escape_xml_attr(e))
+            buf.write_string("\"/>\n")
+          }
+          Some(TextContent(t)) => {
+            write_indent_xml(buf, depth + 1)
+            buf.write_string("<content>")
+            buf.write_string(escape_xml_text(t))
+            buf.write_string("</content>\n")
+          }
+          Some(XmlContent(el)) => {
+            write_indent_xml(buf, depth + 1)
+            buf.write_string("<content>")
+            buf.write_string(el.to_xml_string())
+            buf.write_string("</content>\n")
+          }
+          None => ()
+        }
+        write_indent_xml(buf, depth)
+        buf.write_string("</send>\n")
+      }
+    }
+    If(branches~, else_body~) =>
+      if branches.is_empty() {
+        buf.write_string("<if cond=\"false\"/>\n")
+      } else {
+        let (first_cond, first_body) = branches[0]
+        buf.write_string("<if cond=\"")
+        buf.write_string(escape_xml_attr(first_cond))
+        buf.write_string("\">\n")
+        for step in first_body {
+          write_executable_xml(step, buf, depth + 1)
+        }
+        for i = 1; i < branches.length(); i = i + 1 {
+          let (c, body) = branches[i]
+          write_indent_xml(buf, depth + 1)
+          buf.write_string("<elseif cond=\"")
+          buf.write_string(escape_xml_attr(c))
+          buf.write_string("\"/>\n")
+          for step in body {
+            write_executable_xml(step, buf, depth + 1)
+          }
+        }
+        if !else_body.is_empty() {
+          write_indent_xml(buf, depth + 1)
+          buf.write_string("<else/>\n")
+          for step in else_body {
+            write_executable_xml(step, buf, depth + 1)
+          }
+        }
+        write_indent_xml(buf, depth)
+        buf.write_string("</if>\n")
+      }
+    ForEach(array_expr~, item~, index~, body~) => {
+      buf.write_string("<foreach array=\"")
+      buf.write_string(escape_xml_attr(array_expr))
+      buf.write_string("\" item=\"")
+      buf.write_string(escape_xml_attr(item))
+      buf.write_char('"')
+      match index {
+        Some(ix) => {
+          buf.write_string(" index=\"")
+          buf.write_string(escape_xml_attr(ix))
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      buf.write_string(">\n")
+      for step in body {
+        write_executable_xml(step, buf, depth + 1)
+      }
+      write_indent_xml(buf, depth)
+      buf.write_string("</foreach>\n")
+    }
+    Script(code~) => {
+      buf.write_string("<script>")
+      buf.write_string(escape_xml_text(code))
+      buf.write_string("</script>\n")
+    }
+  }
 }
 
 ///|
@@ -122,6 +446,9 @@ fn write_state_xml(st : StateNode, buf : StringBuilder, depth : Int32) -> Unit {
     buf.write_char('"')
   }
   let is_empty = st.datamodel.is_empty() &&
+    st.onentry.is_empty() &&
+    st.onexit.is_empty() &&
+    st.initial_transition is None &&
     st.transitions.is_empty() &&
     st.history_default is None &&
     st.children.is_empty()
@@ -132,6 +459,34 @@ fn write_state_xml(st : StateNode, buf : StringBuilder, depth : Int32) -> Unit {
   buf.write_string(">\n")
   if !st.datamodel.is_empty() {
     write_datamodel_xml(st.datamodel, buf, depth + 1)
+  }
+  match st.initial_transition {
+    Some(tr) => {
+      write_indent_xml(buf, depth + 1)
+      buf.write_string("<initial>\n")
+      write_transition_xml(tr, buf, depth + 2)
+      write_indent_xml(buf, depth + 1)
+      buf.write_string("</initial>\n")
+    }
+    None => ()
+  }
+  if !st.onentry.is_empty() {
+    write_indent_xml(buf, depth + 1)
+    buf.write_string("<onentry>\n")
+    for act in st.onentry {
+      write_executable_xml(act, buf, depth + 2)
+    }
+    write_indent_xml(buf, depth + 1)
+    buf.write_string("</onentry>\n")
+  }
+  if !st.onexit.is_empty() {
+    write_indent_xml(buf, depth + 1)
+    buf.write_string("<onexit>\n")
+    for act in st.onexit {
+      write_executable_xml(act, buf, depth + 2)
+    }
+    write_indent_xml(buf, depth + 1)
+    buf.write_string("</onexit>\n")
   }
   match st.history_default {
     Some(tr) => write_transition_xml(tr, buf, depth + 1)
@@ -178,7 +533,16 @@ fn write_transition_xml(
   if tr.trans_type == Internal {
     buf.write_string(" type=\"internal\"")
   }
-  buf.write_string("/>\n")
+  if tr.actions.is_empty() {
+    buf.write_string("/>\n")
+  } else {
+    buf.write_string(">\n")
+    for act in tr.actions {
+      write_executable_xml(act, buf, depth + 1)
+    }
+    write_indent_xml(buf, depth)
+    buf.write_string("</transition>\n")
+  }
 }
 
 ///|
