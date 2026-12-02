@@ -141,6 +141,7 @@ pub struct Interpreter {
   record_trace : Bool
   priv mut next_gen_id : Int32
   priv mut error_counter : Int32
+  priv mut exited_final : Bool
   priv parent_outbox : Array[Event]
 }
 
@@ -181,6 +182,7 @@ pub fn Interpreter::new(
     record_trace,
     next_gen_id: 1,
     error_counter: 0,
+    exited_final: false,
     parent_outbox: [],
   }
 }
@@ -230,6 +232,7 @@ pub fn Interpreter::clone_state(self : Interpreter) -> Interpreter {
     record_trace: false,
     next_gen_id: self.next_gen_id,
     error_counter: self.error_counter,
+    exited_final: self.exited_final,
     parent_outbox: [],
   }
 }
@@ -286,9 +289,29 @@ pub fn Interpreter::get_var(self : Interpreter, name : String) -> DmValue? {
 /// Start the interpreter: initialize system vars & datamodel, enter initial states,
 /// and run the initial macrostep until quiescent (or top-level `<final>`).
 pub fn Interpreter::start(self : Interpreter) -> Unit {
+  self.start_with_params(Map([]))
+}
+
+///|
+fn Interpreter::start_with_params(
+  self : Interpreter,
+  passed_params : Map[String, DmValue],
+) -> Unit {
   self.running = true
+  self.exited_final = false
   self.init_system_vars()
   self.init_datamodel_on_start()
+
+  // W3C SCXML 1.0 §6.4.4: override only variables declared in child's top-level <datamodel>
+  let top_declared : Map[String, Bool] = Map([])
+  for d in self.doc.datamodel {
+    top_declared.set(d.id, true)
+  }
+  for k, v in passed_params {
+    if top_declared.get(k) == Some(true) {
+      self.env.declare_var(k, v.clone_val())
+    }
+  }
 
   // Execute global <script> elements
   for code in self.doc.scripts {
@@ -322,6 +345,28 @@ pub fn Interpreter::start(self : Interpreter) -> Unit {
   }
   ignore(self.enter_states([root_init_tr], None))
   self.run_macrostep_and_drain()
+  if !self.running {
+    self.exit_interpreter()
+  }
+}
+
+///|
+/// W3C SCXML 1.0 Appendix D `exitInterpreter()`: run `<onexit>` handlers of all
+/// remaining active states in reverse document order before final termination.
+fn Interpreter::exit_interpreter(self : Interpreter) -> Unit {
+  if self.exited_final {
+    return
+  }
+  self.exited_final = true
+  let states_to_exit = self.configuration.copy()
+  self.sort_exit_order(states_to_exit)
+  for sid in states_to_exit {
+    self.cancel_invokes_for_state(sid)
+    match self.state_map.get(sid) {
+      Some(st) => self.execute_actions(st.onexit)
+      None => ()
+    }
+  }
 }
 
 ///|
@@ -426,31 +471,84 @@ pub fn Interpreter::send(
 }
 
 ///|
+fn Interpreter::earliest_timer_ms(self : Interpreter, limit : Int64) -> Int64? {
+  let mut best : Int64? = None
+  for ds in self.delayed_sends {
+    if ds.fire_at_ms <= limit {
+      match best {
+        None => best = Some(ds.fire_at_ms)
+        Some(b) if ds.fire_at_ms < b => best = Some(ds.fire_at_ms)
+        _ => ()
+      }
+    }
+  }
+  for _, child in self.invoked_children {
+    if child.running {
+      match child.earliest_timer_ms(limit) {
+        Some(ct) =>
+          match best {
+            None => best = Some(ct)
+            Some(b) if ct < b => best = Some(ct)
+            _ => ()
+          }
+        None => ()
+      }
+    }
+  }
+  best
+}
+
+///|
+fn Interpreter::fire_timers_at(self : Interpreter, target_ms : Int64) -> Unit {
+  self.now_ms = target_ms
+  // 1. Fire due timers on self
+  let due : Array[DelayedSend] = []
+  let kept : Array[DelayedSend] = []
+  for ds in self.delayed_sends {
+    if ds.fire_at_ms <= target_ms {
+      due.push(ds)
+    } else {
+      kept.push(ds)
+    }
+  }
+  self.delayed_sends.clear()
+  for ds in kept {
+    self.delayed_sends.push(ds)
+  }
+  for ds in due {
+    self.deliver_send_event(ds.target, ds.event)
+  }
+  // 2. Fire due timers on active invoked children
+  let child_ids : Array[String] = []
+  for k, _ in self.invoked_children {
+    child_ids.push(k)
+  }
+  for cid in child_ids {
+    match self.invoked_children.get(cid) {
+      Some(child) if child.running => {
+        child.fire_timers_at(target_ms)
+        self.collect_child_output(cid, child)
+      }
+      _ => ()
+    }
+  }
+  self.run_macrostep_and_drain()
+}
+
+///|
 /// Advance the deterministic virtual clock by `delta_ms` milliseconds,
-/// delivering all due delayed `<send delay="...">` events in chronological order.
+/// delivering all due delayed `<send delay="...">` events in chronological order
+/// across both this interpreter and any active invoked child sessions.
 pub fn Interpreter::advance_time(self : Interpreter, delta_ms : Int64) -> Unit {
   if delta_ms < 0L {
     return
   }
   let target_time = self.now_ms + delta_ms
   while self.running {
-    // Find earliest delayed send <= target_time
-    let mut best_idx = -1
-    let mut best_time = target_time + 1L
-    for i = 0; i < self.delayed_sends.length(); i = i + 1 {
-      let ds = self.delayed_sends[i]
-      if ds.fire_at_ms <= target_time && ds.fire_at_ms < best_time {
-        best_time = ds.fire_at_ms
-        best_idx = i
-      }
+    match self.earliest_timer_ms(target_time) {
+      None => break
+      Some(next_t) => self.fire_timers_at(next_t)
     }
-    if best_idx < 0 {
-      break
-    }
-    let due = self.delayed_sends.remove(best_idx)
-    self.now_ms = due.fire_at_ms
-    self.deliver_send_event(due.target, due.event)
-    self.run_macrostep_and_drain()
   }
   self.now_ms = target_time
 }
@@ -463,23 +561,11 @@ pub fn Interpreter::run_delayed_until_done(
   max_ms~ : Int64 = 10000L,
 ) -> Unit {
   let limit = self.now_ms + max_ms
-  while self.running && !self.delayed_sends.is_empty() {
-    let mut best_idx = -1
-    let mut best_time = limit + 1L
-    for i = 0; i < self.delayed_sends.length(); i = i + 1 {
-      let ds = self.delayed_sends[i]
-      if ds.fire_at_ms <= limit && ds.fire_at_ms < best_time {
-        best_time = ds.fire_at_ms
-        best_idx = i
-      }
+  while self.running {
+    match self.earliest_timer_ms(limit) {
+      None => break
+      Some(next_t) => self.fire_timers_at(next_t)
     }
-    if best_idx < 0 {
-      break
-    }
-    let due = self.delayed_sends.remove(best_idx)
-    self.now_ms = due.fire_at_ms
-    self.deliver_send_event(due.target, due.event)
-    self.run_macrostep_and_drain()
   }
 }
 
@@ -526,6 +612,9 @@ fn Interpreter::run_macrostep_and_drain(self : Interpreter) -> Unit {
     if !enabled.is_empty() {
       self.microstep(enabled, Some(ext_ev.name))
     }
+  }
+  if !self.running {
+    self.exit_interpreter()
   }
 }
 
@@ -638,29 +727,41 @@ fn Interpreter::launch_invoke(
       return
     }
     Ok(child_doc) => {
+      // W3C SCXML 1.0 §6.4.4: evaluate namelist & params BEFORE starting child;
+      // any evaluation error cancels the invocation.
+      let passed : Map[String, DmValue] = Map([])
+      for name in inv.namelist {
+        if !is_valid_ecma_var_name(name) {
+          self.raise_execution_error("invalid invoke namelist entry '\{name}'")
+          return
+        }
+        match self.env.get(name) {
+          Some(v) => passed.set(name, v.clone_val())
+          None => {
+            self.raise_execution_error(
+              "invoke namelist variable '\{name}' not found",
+            )
+            return
+          }
+        }
+      }
+      for p in inv.params {
+        match self.eval_param(p) {
+          Some(v) => passed.set(p.name, v.clone_val())
+          None => return
+        }
+      }
       let child = Interpreter::new(
         child_doc,
         session_id=inv_id,
         record_trace=false,
         max_microsteps=self.max_microsteps,
       )
-      // Pass namelist and <param> values into child datamodel before start
-      for name in inv.namelist {
-        match self.env.get(name) {
-          Some(v) => child.env.declare_var(name, v.clone_val())
-          None => ()
-        }
-      }
-      for p in inv.params {
-        match self.eval_param(p) {
-          Some(v) => child.env.declare_var(p.name, v.clone_val())
-          None => ()
-        }
-      }
+      child.now_ms = self.now_ms
       self.invoked_children.set(inv_id, child)
       self.invoke_owners.set(inv_id, owner_state)
       self.invoke_specs.set(inv_id, inv)
-      child.start()
+      child.start_with_params(passed)
       // Forward any messages child sent to #_parent during start
       self.collect_child_output(inv_id, child)
     }
@@ -739,7 +840,7 @@ fn Interpreter::handle_external_event_for_invokes(
   for inv_id in ids {
     match self.invoke_specs.get(inv_id) {
       Some(spec) =>
-        if spec.autoforward && ev.invokeid != Some(inv_id) {
+        if spec.autoforward && ev.name != "done.invoke.\{inv_id}" {
           match self.invoked_children.get(inv_id) {
             Some(child) => {
               child.send_event(ev)
