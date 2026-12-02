@@ -53,7 +53,9 @@ pub fn DmValue::to_js_string(self : DmValue) -> String {
         return "NaN"
       }
       let i = n.to_int64()
-      if i.to_double() == n && n >= -9007199254740991.0 && n <= 9007199254740991.0 {
+      if i.to_double() == n &&
+        n >= -9007199254740991.0 &&
+        n <= 9007199254740991.0 {
         "\{i}"
       } else {
         "\{n}"
@@ -86,7 +88,7 @@ pub fn DmValue::to_number(self : DmValue) -> Double {
       if t.is_empty() {
         return 0.0
       }
-      let res : Result[Double, Error] = try Ok(@string.parse_double(t)) catch {
+      let res : Result[Double, Error] = Ok(@string.parse_double(t)) catch {
         e => Err(e)
       }
       match res {
@@ -107,7 +109,9 @@ pub fn DmValue::to_json(self : DmValue) -> Json {
     DBool(b) => Json::boolean(b)
     DNumber(n) => {
       let i = n.to_int64()
-      if i.to_double() == n && n >= -9007199254740991.0 && n <= 9007199254740991.0 {
+      if i.to_double() == n &&
+        n >= -9007199254740991.0 &&
+        n <= 9007199254740991.0 {
         Json::number(n, repr="\{i}")
       } else {
         Json::number(n)
@@ -181,7 +185,7 @@ pub fn DmValue::clone_val(self : DmValue) -> DmValue {
 }
 
 ///|
-pub impl Show for DmValue with output(self, logger) {
+pub impl Show for DmValue with fn output(self, logger) {
   logger.write_string(self.to_js_string())
 }
 
@@ -194,7 +198,7 @@ pub struct DataEnv {
 
 ///|
 pub fn DataEnv::new() -> DataEnv {
-  { vars: Map([]), system_vars: Map([]) }
+  { vars: Map([]), system_vars: Map([]), }
 }
 
 ///|
@@ -207,7 +211,7 @@ pub fn DataEnv::clone_env(self : DataEnv) -> DataEnv {
   for k, val in self.system_vars {
     sv.set(k, val.clone_val())
   }
-  { vars: v, system_vars: sv }
+  { vars: v, system_vars: sv, }
 }
 
 ///|
@@ -228,14 +232,22 @@ pub fn DataEnv::get(self : DataEnv, name : String) -> DmValue? {
 }
 
 ///|
-pub fn DataEnv::declare_var(self : DataEnv, name : String, val : DmValue) -> Unit {
+pub fn DataEnv::declare_var(
+  self : DataEnv,
+  name : String,
+  val : DmValue,
+) -> Unit {
   if !is_system_var(name) {
     self.vars.set(name, val)
   }
 }
 
 ///|
-pub fn DataEnv::set_system(self : DataEnv, name : String, val : DmValue) -> Unit {
+pub fn DataEnv::set_system(
+  self : DataEnv,
+  name : String,
+  val : DmValue,
+) -> Unit {
   self.system_vars.set(name, val)
 }
 
@@ -335,7 +347,10 @@ fn tokenize_js(src : String) -> Array[JsTok] raise ScxmlError {
         }
       }
       if i >= chars.length() {
-        raise ScxmlError::new(ExprError, "unterminated string literal in expression")
+        raise ScxmlError::new(
+          ExprError,
+          "unterminated string literal in expression",
+        )
       }
       i += 1
       out.push(Str(buf.to_string()))
@@ -343,9 +358,16 @@ fn tokenize_js(src : String) -> Array[JsTok] raise ScxmlError {
     }
     // Number literal
     if (c >= '0' && c <= '9') ||
-      (c == '.' && i + 1 < chars.length() && chars[i + 1] >= '0' && chars[i + 1] <= '9') {
+      (
+        c == '.' &&
+        i + 1 < chars.length() &&
+        chars[i + 1] >= '0' &&
+        chars[i + 1] <= '9'
+      ) {
       let start = i
-      if c == '0' && i + 1 < chars.length() && (chars[i + 1] == 'x' || chars[i + 1] == 'X') {
+      if c == '0' &&
+        i + 1 < chars.length() &&
+        (chars[i + 1] == 'x' || chars[i + 1] == 'X') {
         i += 2
         let mut v : Int64 = 0L
         while i < chars.length() {
@@ -385,7 +407,7 @@ fn tokenize_js(src : String) -> Array[JsTok] raise ScxmlError {
         }
       }
       let num_s = src.clamped_view(start~, end=i).to_owned()
-      let parsed : Result[Double, Error] = try Ok(@string.parse_double(num_s)) catch {
+      let parsed : Result[Double, Error] = Ok(@string.parse_double(num_s)) catch {
         e => Err(e)
       }
       match parsed {
@@ -414,8 +436,16 @@ fn tokenize_js(src : String) -> Array[JsTok] raise ScxmlError {
       continue
     }
     // Multi-char operators
-    let next : Char? = if i + 1 < chars.length() { Some(chars[i + 1]) } else { None }
-    let next2 : Char? = if i + 2 < chars.length() { Some(chars[i + 2]) } else { None }
+    let next : Char? = if i + 1 < chars.length() {
+      Some(chars[i + 1])
+    } else {
+      None
+    }
+    let next2 : Char? = if i + 2 < chars.length() {
+      Some(chars[i + 2])
+    } else {
+      None
+    }
     match (c, next, next2) {
       ('=', Some('='), Some('=')) => {
         out.push(EqEqEq)
@@ -513,7 +543,7 @@ fn tokenize_js(src : String) -> Array[JsTok] raise ScxmlError {
 ///|
 priv struct JsEval {
   toks : Array[JsTok]
-  mut pos : Int
+  mut pos : Int32
   env : DataEnv
   in_fn : (String) -> Bool
 }
@@ -557,13 +587,16 @@ pub fn eval_expr(
     raise ScxmlError::new(ExprError, "empty expression")
   }
   let toks = tokenize_js(trimmed)
-  let ev : JsEval = { toks, pos: 0, env, in_fn }
+  let ev : JsEval = { toks, pos: 0, env, in_fn, }
   let val = ev.parse_assign()
   while ev.peek() == Semi {
     ignore(ev.advance())
   }
   if ev.peek() != Eof {
-    raise ScxmlError::new(ExprError, "trailing tokens in expression '\{trimmed}'")
+    raise ScxmlError::new(
+      ExprError,
+      "trailing tokens in expression '\{trimmed}'",
+    )
   }
   val
 }
@@ -576,7 +609,7 @@ pub fn exec_script(
   in_fn : (String) -> Bool,
 ) -> Unit raise ScxmlError {
   let toks = tokenize_js(code)
-  let ev : JsEval = { toks, pos: 0, env, in_fn }
+  let ev : JsEval = { toks, pos: 0, env, in_fn, }
   while ev.peek() != Eof {
     ev.exec_stmt()
   }
@@ -598,7 +631,8 @@ pub fn assign_location(
   // Validate root identifier
   let root_name = match toks[0] {
     Ident(n) => n
-    _ => raise ScxmlError::new(ExprError, "invalid assign location '\{trimmed}'")
+    _ =>
+      raise ScxmlError::new(ExprError, "invalid assign location '\{trimmed}'")
   }
   if is_system_var(root_name) {
     raise ScxmlError::new(
@@ -626,14 +660,15 @@ pub fn assign_location(
         "cannot assign to property of undeclared variable '\{root_name}'",
       )
   }
-  let ev : JsEval = { toks, pos: 1, env, in_fn }
+  let ev : JsEval = { toks, pos: 1, env, in_fn, }
   while ev.peek() != Eof {
     match ev.peek() {
       Dot => {
         ignore(ev.advance())
         let prop = match ev.advance() {
           Ident(p) => p
-          _ => raise ScxmlError::new(ExprError, "expected property name after '.'")
+          _ =>
+            raise ScxmlError::new(ExprError, "expected property name after '.'")
         }
         if ev.peek() == Eof {
           match cur {
@@ -709,7 +744,8 @@ fn JsEval::exec_stmt(self : JsEval) -> Unit raise ScxmlError {
       while true {
         let name = match self.advance() {
           Ident(n) => n
-          _ => raise ScxmlError::new(ExprError, "expected variable name after var")
+          _ =>
+            raise ScxmlError::new(ExprError, "expected variable name after var")
         }
         let val : DmValue = if self.peek() == Eq {
           ignore(self.advance())
@@ -958,7 +994,7 @@ fn JsEval::parse_relational(self : JsEval) -> DmValue raise ScxmlError {
         let found = match right {
           DObject(map) => map.get(key) is Some(_)
           DArray(arr) => {
-            let idx_res : Result[Int, Error] = try Ok(@string.parse_int(key)) catch {
+            let idx_res : Result[Int32, Error] = Ok(@string.parse_int(key)) catch {
               e => Err(e)
             }
             match idx_res {
@@ -1071,7 +1107,7 @@ fn JsEval::parse_unary(self : JsEval) -> DmValue raise ScxmlError {
         }
         _ => ()
       }
-      let v : DmValue = try self.parse_unary() catch { _ => DUndefined }
+      let v : DmValue = self.parse_unary() catch { _ => DUndefined }
       DString(v.typeof_str())
     }
     Ident("void") => {
@@ -1083,7 +1119,8 @@ fn JsEval::parse_unary(self : JsEval) -> DmValue raise ScxmlError {
       ignore(self.advance())
       let ctor = match self.advance() {
         Ident(c) => c
-        _ => raise ScxmlError::new(ExprError, "expected constructor after 'new'")
+        _ =>
+          raise ScxmlError::new(ExprError, "expected constructor after 'new'")
       }
       let args : Array[DmValue] = []
       if self.peek() == LParen {
@@ -1160,13 +1197,22 @@ fn JsEval::parse_postfix(self : JsEval) -> DmValue raise ScxmlError {
         ignore(self.advance())
         let args = self.parse_call_args()
         self.eval_global_call(name, args)
-      } else if (name == "Math" || name == "JSON" || name == "Array" || name == "Object") &&
+      } else if (
+          name == "Math" ||
+          name == "JSON" ||
+          name == "Array" ||
+          name == "Object"
+        ) &&
         next_tok == Dot {
         ignore(self.advance())
         ignore(self.advance())
         let method_name = match self.advance() {
           Ident(m) => m
-          _ => raise ScxmlError::new(ExprError, "expected method name after '\{name}.'")
+          _ =>
+            raise ScxmlError::new(
+              ExprError,
+              "expected method name after '\{name}.'",
+            )
         }
         let args = self.parse_call_args()
         eval_static_method(name, method_name, args)
@@ -1202,7 +1248,8 @@ fn JsEval::parse_postfix(self : JsEval) -> DmValue raise ScxmlError {
         ignore(self.advance())
         let prop = match self.advance() {
           Ident(p) => p
-          _ => raise ScxmlError::new(ExprError, "expected property name after '.'")
+          _ =>
+            raise ScxmlError::new(ExprError, "expected property name after '.'")
         }
         if self.peek() == LParen {
           let args = self.parse_call_args()
@@ -1298,7 +1345,8 @@ fn JsEval::parse_primary(self : JsEval) -> DmValue raise ScxmlError {
       self.expect(RBrace)
       DObject(map)
     }
-    _ => raise ScxmlError::new(ExprError, "unexpected token in primary expression")
+    _ =>
+      raise ScxmlError::new(ExprError, "unexpected token in primary expression")
   }
 }
 
@@ -1336,7 +1384,7 @@ fn JsEval::eval_global_call(
       match args {
         [a, ..] => {
           let s = a.to_js_string().trim().to_owned()
-          let res : Result[Int64, Error] = try Ok(@string.parse_int64(s)) catch {
+          let res : Result[Int64, Error] = Ok(@string.parse_int64(s)) catch {
             e => Err(e)
           }
           match res {
@@ -1356,8 +1404,7 @@ fn JsEval::eval_global_call(
         [a, ..] => DBool(a.to_number().is_nan())
         [] => DBool(true)
       }
-    _ =>
-      raise ScxmlError::new(ExprError, "unknown function '\{name}'")
+    _ => raise ScxmlError::new(ExprError, "unknown function '\{name}'")
   }
 }
 
@@ -1408,7 +1455,7 @@ fn eval_static_method(
     ("JSON", "parse") =>
       match args {
         [DString(s), ..] => {
-          let parsed : Result[Json, Error] = try Ok(@json.parse(s)) catch {
+          let parsed : Result[Json, Error] = Ok(@json.parse(s)) catch {
             e => Err(e)
           }
           match parsed {
@@ -1418,7 +1465,8 @@ fn eval_static_method(
         }
         _ => raise ScxmlError::new(ExprError, "JSON.parse expects string")
       }
-    _ => raise ScxmlError::new(ExprError, "unknown static method \{recv}.\{meth}")
+    _ =>
+      raise ScxmlError::new(ExprError, "unknown static method \{recv}.\{meth}")
   }
 }
 
@@ -1434,6 +1482,22 @@ fn eval_method_call(
         arr.push(a)
       }
       DNumber(arr.length().to_double())
+    }
+    (DArray(arr), "concat") => {
+      let out : Array[DmValue] = []
+      for item in arr {
+        out.push(item.clone_val())
+      }
+      for a in args {
+        match a {
+          DArray(sub) =>
+            for item in sub {
+              out.push(item.clone_val())
+            }
+          other => out.push(other.clone_val())
+        }
+      }
+      DArray(out)
     }
     (DArray(arr), "pop") =>
       match arr.pop() {
@@ -1559,10 +1623,7 @@ fn get_index(recv : DmValue, key : DmValue) -> DmValue raise ScxmlError {
       }
     }
     (DUndefined | DNull, _) =>
-      raise ScxmlError::new(
-        ExprError,
-        "TypeError: cannot index null/undefined",
-      )
+      raise ScxmlError::new(ExprError, "TypeError: cannot index null/undefined")
     _ => DUndefined
   }
 }

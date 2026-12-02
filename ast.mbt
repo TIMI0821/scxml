@@ -89,25 +89,29 @@ pub(all) enum Executable {
     delayexpr~ : String?,
     namelist~ : Array[String],
     params~ : Array[Param],
-    content~ : ContentSpec?
+    content~ : ContentSpec?,
   )
   Cancel(sendid~ : String?, sendidexpr~ : String?)
   Log(label~ : String?, expr~ : String?)
   Assign(location~ : String, expr~ : String?, content~ : ContentSpec?)
-  If(branches~ : Array[(String, Array[Executable])], else_body~ : Array[Executable])
+  If(
+    branches~ : Array[(String, Array[Executable])],
+    else_body~ : Array[Executable],
+  )
   ForEach(
     array_expr~ : String,
     item~ : String,
     index~ : String?,
-    body~ : Array[Executable]
+    body~ : Array[Executable],
   )
   Script(code~ : String)
+  Block(body~ : Array[Executable])
 }
 
 ///|
 #derive(Eq, Debug)
 pub(all) struct Transition {
-  id : Int // unique document-order transition ID
+  id : Int32 // unique document-order transition ID
   source : String // owning state ID (or "__scxml__" for root initial)
   events : Array[String] // empty => eventless (NULL) transition
   cond : String?
@@ -139,7 +143,7 @@ pub(all) struct InvokeSpec {
 pub(all) struct StateNode {
   id : String
   kind : StateKind
-  doc_order : Int
+  doc_order : Int32
   parent_id : String? // None for top-level states under <scxml>
   initial_attr : Array[String]
   initial_transition : Transition?

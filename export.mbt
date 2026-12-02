@@ -81,6 +81,15 @@ fn write_executable_xml(
   buf : StringBuilder,
   depth : Int32,
 ) -> Unit {
+  match ex {
+    Block(body~) => {
+      for step in body {
+        write_executable_xml(step, buf, depth)
+      }
+      return
+    }
+    _ => ()
+  }
   write_indent_xml(buf, depth)
   match ex {
     Raise(event~) => {
@@ -372,6 +381,7 @@ fn write_executable_xml(
       buf.write_string(escape_xml_text(code))
       buf.write_string("</script>\n")
     }
+    Block(_) => ()
   }
 }
 

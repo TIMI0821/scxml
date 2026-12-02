@@ -3,25 +3,25 @@
 
 ///|
 priv struct ScxmlBuilder {
-  mut next_doc_order : Int
-  mut next_trans_id : Int
-  mut next_anon_id : Int
+  mut next_doc_order : Int32
+  mut next_trans_id : Int32
+  mut next_anon_id : Int32
 }
 
 ///|
 fn ScxmlBuilder::new() -> ScxmlBuilder {
-  { next_doc_order: 1, next_trans_id: 1, next_anon_id: 1 }
+  { next_doc_order: 1, next_trans_id: 1, next_anon_id: 1, }
 }
 
 ///|
-fn ScxmlBuilder::alloc_doc_order(self : ScxmlBuilder) -> Int {
+fn ScxmlBuilder::alloc_doc_order(self : ScxmlBuilder) -> Int32 {
   let v = self.next_doc_order
   self.next_doc_order += 1
   v
 }
 
 ///|
-fn ScxmlBuilder::alloc_trans_id(self : ScxmlBuilder) -> Int {
+fn ScxmlBuilder::alloc_trans_id(self : ScxmlBuilder) -> Int32 {
   let v = self.next_trans_id
   self.next_trans_id += 1
   v
@@ -126,10 +126,7 @@ fn split_ws_tokens(opt : String?) -> Array[String] {
 }
 
 ///|
-fn parse_datamodel_into(
-  elem : XmlElement,
-  out : Array[DataDecl],
-) -> Unit {
+fn parse_datamodel_into(elem : XmlElement, out : Array[DataDecl]) -> Unit {
   for ch in elem.child_elements() {
     if ch.local_name() == "data" {
       match ch.attr("id") {
@@ -141,7 +138,7 @@ fn parse_datamodel_into(
           } else {
             None
           }
-          out.push({ id, expr, src, content })
+          out.push({ id, expr, src, content, })
         }
         None => ()
       }
@@ -173,7 +170,8 @@ fn parse_content_elem(elem : XmlElement) -> ContentSpec? {
 ///|
 fn parse_param_elem(elem : XmlElement) -> Param? {
   match elem.attr("name") {
-    Some(name) => Some({ name, expr: elem.attr("expr"), location: elem.attr("location") })
+    Some(name) =>
+      Some({ name, expr: elem.attr("expr"), location: elem.attr("location"), })
     None => None
   }
 }
@@ -204,8 +202,20 @@ fn ScxmlBuilder::parse_state_node(
   for ch in elem.child_elements() {
     match ch.local_name() {
       "datamodel" => parse_datamodel_into(ch, datamodel)
-      "onentry" => self.parse_executables_into(ch, onentry)
-      "onexit" => self.parse_executables_into(ch, onexit)
+      "onentry" => {
+        let blk : Array[Executable] = []
+        self.parse_executables_into(ch, blk)
+        if !blk.is_empty() {
+          onentry.push(Block(body=blk))
+        }
+      }
+      "onexit" => {
+        let blk : Array[Executable] = []
+        self.parse_executables_into(ch, blk)
+        if !blk.is_empty() {
+          onexit.push(Block(body=blk))
+        }
+      }
       "transition" => {
         let tr = self.parse_transition(ch, id)
         if tag == "history" {
@@ -237,7 +247,7 @@ fn ScxmlBuilder::parse_state_node(
             _ => ()
           }
         }
-        donedata = Some({ params, content })
+        donedata = Some({ params, content, })
       }
       _ => ()
     }
@@ -308,7 +318,7 @@ fn ScxmlBuilder::parse_transition(
   }
   let actions : Array[Executable] = []
   self.parse_executables_into(elem, actions)
-  { id, source, events, cond, targets, trans_type, actions, span: elem.span }
+  { id, source, events, cond, targets, trans_type, actions, span: elem.span, }
 }
 
 ///|
@@ -406,7 +416,9 @@ fn ScxmlBuilder::parse_executables_into(
         )
       }
       "cancel" =>
-        out.push(Cancel(sendid=ch.attr("sendid"), sendidexpr=ch.attr("sendidexpr")))
+        out.push(
+          Cancel(sendid=ch.attr("sendid"), sendidexpr=ch.attr("sendidexpr")),
+        )
       "log" => out.push(Log(label=ch.attr("label"), expr=ch.attr("expr")))
       "assign" =>
         match ch.attr("location") {

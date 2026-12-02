@@ -71,23 +71,21 @@ pub fn Event::to_dm_value(self : Event) -> DmValue {
   m.set("type", DString(self.event_type))
   match self.sendid {
     Some(s) => m.set("sendid", DString(s))
-    None => ()
+    None => m.set("sendid", DUndefined)
   }
   match self.origin {
     Some(s) => m.set("origin", DString(s))
-    None => ()
+    None => m.set("origin", DUndefined)
   }
   match self.origintype {
     Some(s) => m.set("origintype", DString(s))
-    None => ()
+    None => m.set("origintype", DUndefined)
   }
   match self.invokeid {
     Some(s) => m.set("invokeid", DString(s))
-    None => ()
+    None => m.set("invokeid", DUndefined)
   }
-  if !(self.data is DUndefined) {
-    m.set("data", self.data)
-  }
+  m.set("data", self.data)
   DObject(m)
 }
 
@@ -142,6 +140,7 @@ pub struct Interpreter {
   max_microsteps : Int32
   record_trace : Bool
   priv mut next_gen_id : Int32
+  priv mut error_counter : Int32
   priv parent_outbox : Array[Event]
 }
 
@@ -181,6 +180,7 @@ pub fn Interpreter::new(
     max_microsteps,
     record_trace,
     next_gen_id: 1,
+    error_counter: 0,
     parent_outbox: [],
   }
 }
@@ -229,6 +229,7 @@ pub fn Interpreter::clone_state(self : Interpreter) -> Interpreter {
     max_microsteps: self.max_microsteps,
     record_trace: false,
     next_gen_id: self.next_gen_id,
+    error_counter: self.error_counter,
     parent_outbox: [],
   }
 }
@@ -331,6 +332,7 @@ fn Interpreter::init_system_vars(self : Interpreter) -> Unit {
     None => ""
   }
   self.env.set_system("_name", DString(doc_name))
+  self.env.set_system("_event", DUndefined)
   self.env.set_system("_x", DObject(Map([])))
 
   // W3C SCXML Event I/O Processor entry (`_ioprocessors`)
@@ -1632,17 +1634,25 @@ fn Interpreter::do_assign_location(
 }
 
 ///|
-fn Interpreter::raise_execution_error(self : Interpreter, msg : String) -> Unit {
-  self.internal_queue.push(
-    Event::platform("error.execution", data=DString(msg)),
-  )
+fn Interpreter::raise_execution_error(
+  self : Interpreter,
+  msg : String,
+  sendid~ : String? = None,
+) -> Unit {
+  self.error_counter += 1
+  let ev = Event::platform("error.execution", data=DString(msg))
+  self.internal_queue.push({ ..ev, sendid, })
 }
 
 ///|
-fn Interpreter::raise_comm_error(self : Interpreter, msg : String) -> Unit {
-  self.internal_queue.push(
-    Event::platform("error.communication", data=DString(msg)),
-  )
+fn Interpreter::raise_comm_error(
+  self : Interpreter,
+  msg : String,
+  sendid~ : String? = None,
+) -> Unit {
+  self.error_counter += 1
+  let ev = Event::platform("error.communication", data=DString(msg))
+  self.internal_queue.push({ ..ev, sendid, })
 }
 
 ///|
@@ -1713,15 +1723,23 @@ fn Interpreter::eval_content_spec(
 
 ///|
 fn Interpreter::eval_donedata(self : Interpreter, dd : DoneData) -> DmValue {
+  let err_before = self.error_counter
   match dd.content {
-    Some(c) => self.eval_content_spec(c)
+    Some(c) => {
+      let v = self.eval_content_spec(c)
+      if self.error_counter != err_before {
+        DUndefined
+      } else {
+        v
+      }
+    }
     None =>
       if !dd.params.is_empty() {
         let obj : Map[String, DmValue] = Map([])
         for p in dd.params {
           match self.eval_param(p) {
             Some(v) => obj.set(p.name, v)
-            None => ()
+            None => return DUndefined
           }
         }
         DObject(obj)
@@ -1732,11 +1750,85 @@ fn Interpreter::eval_donedata(self : Interpreter, dd : DoneData) -> DmValue {
 }
 
 ///|
+fn is_valid_ecma_var_name(raw : String) -> Bool {
+  let s = raw.trim().to_owned()
+  if s.is_empty() {
+    return false
+  }
+  let c0 = s[0]
+  let ok0 = (c0 >= 'a' && c0 <= 'z') ||
+    (c0 >= 'A' && c0 <= 'Z') ||
+    c0 == '_' ||
+    c0 == '$'
+  if !ok0 {
+    return false
+  }
+  for i = 1; i < s.length(); i = i + 1 {
+    let c = s[i]
+    let ok = (c >= 'a' && c <= 'z') ||
+      (c >= 'A' && c <= 'Z') ||
+      (c >= '0' && c <= '9') ||
+      c == '_' ||
+      c == '$'
+    if !ok {
+      return false
+    }
+  }
+  match s {
+    "break"
+    | "case"
+    | "catch"
+    | "class"
+    | "const"
+    | "continue"
+    | "debugger"
+    | "default"
+    | "delete"
+    | "do"
+    | "else"
+    | "export"
+    | "extends"
+    | "false"
+    | "finally"
+    | "for"
+    | "function"
+    | "if"
+    | "import"
+    | "in"
+    | "instanceof"
+    | "new"
+    | "null"
+    | "return"
+    | "super"
+    | "switch"
+    | "this"
+    | "throw"
+    | "true"
+    | "try"
+    | "typeof"
+    | "var"
+    | "void"
+    | "while"
+    | "with" => false
+    _ => true
+  }
+}
+
+///|
 fn Interpreter::execute_actions(
   self : Interpreter,
   actions : Array[Executable],
 ) -> Unit {
   for act in actions {
+    match act {
+      Block(body~) => {
+        // W3C SCXML 1.0 §3.8 & §3.9: each <onentry>/<onexit> is an independent block
+        self.execute_actions(body)
+        continue
+      }
+      _ => ()
+    }
+    let err_before = self.error_counter
     match act {
       Raise(event~) => self.internal_queue.push(Event::internal(event))
       Log(label~, expr~) => {
@@ -1755,7 +1847,9 @@ fn Interpreter::execute_actions(
           }
           None => ""
         }
-        self.logs.push({ label, message: msg, })
+        if self.error_counter == err_before {
+          self.logs.push({ label, message: msg, })
+        }
       }
       Assign(location~, expr~, content~) => {
         let val_opt : DmValue? = match expr {
@@ -1778,7 +1872,10 @@ fn Interpreter::execute_actions(
             }
         }
         match val_opt {
-          Some(v) => self.do_assign_location(location, v)
+          Some(v) =>
+            if self.error_counter == err_before {
+              self.do_assign_location(location, v)
+            }
           None => ()
         }
       }
@@ -1786,24 +1883,31 @@ fn Interpreter::execute_actions(
         let mut matched = false
         for br in branches {
           let (cond_str, body) = br
-          if self.eval_condition(Some(cond_str)) {
+          let cond_err_before = self.error_counter
+          let c = self.eval_condition(Some(cond_str))
+          if self.error_counter != cond_err_before {
+            return
+          }
+          if c {
             self.execute_actions(body)
             matched = true
             break
           }
         }
-        if !matched {
+        if !matched && self.error_counter == err_before {
           self.execute_actions(else_body)
         }
       }
       ForEach(array_expr~, item~, index~, body~) => {
-        if is_system_var(item) ||
-          (match index {
-            Some(ix) => is_system_var(ix)
-            None => false
-          }) {
-          self.raise_execution_error("foreach cannot bind system variable")
-          continue
+        let index_bad = match index {
+          Some(ix) => is_system_var(ix) || !is_valid_ecma_var_name(ix)
+          None => false
+        }
+        if is_system_var(item) || !is_valid_ecma_var_name(item) || index_bad {
+          self.raise_execution_error(
+            "invalid foreach item/index identifier '\{item}'",
+          )
+          return
         }
         let arr_res : Result[DmValue, ScxmlError] = Ok(
           self.eval_dm_expr(array_expr),
@@ -1811,7 +1915,10 @@ fn Interpreter::execute_actions(
           er => Err(er)
         }
         match arr_res {
-          Err(er) => self.raise_execution_error(er.to_string())
+          Err(er) => {
+            self.raise_execution_error(er.to_string())
+            return
+          }
           Ok(DArray(elems)) => {
             let shallow_copy = elems.copy()
             for i = 0; i < shallow_copy.length(); i = i + 1 {
@@ -1820,28 +1927,21 @@ fn Interpreter::execute_actions(
                 Some(ix) => self.env.declare_var(ix, DNumber(i.to_double()))
                 None => ()
               }
+              let iter_err = self.error_counter
               self.execute_actions(body)
-            }
-          }
-          Ok(DObject(map)) => {
-            let entries : Array[(String, DmValue)] = []
-            for k, v in map {
-              entries.push((k, v))
-            }
-            for entry in entries {
-              let (k, v) = entry
-              self.env.declare_var(item, v)
-              match index {
-                Some(ix) => self.env.declare_var(ix, DString(k))
-                None => ()
+              if self.error_counter != iter_err {
+                return
               }
-              self.execute_actions(body)
             }
           }
-          Ok(_) => self.raise_execution_error("foreach target is not iterable")
+          Ok(_) => {
+            self.raise_execution_error("foreach target is not an array")
+            return
+          }
         }
       }
       Script(code~) => self.run_script(code)
+      Block(_) => ()
       Cancel(sendid~, sendidexpr~) => {
         let sid_opt : String? = match sendid {
           Some(s) => Some(s)
@@ -1897,6 +1997,10 @@ fn Interpreter::execute_actions(
           event, eventexpr, target, targetexpr, send_type, typeexpr, id, idlocation,
           delay, delayexpr, namelist, params, content,
         )
+    }
+    // W3C SCXML 1.0 §4.9: abort remaining actions in this executable block upon error
+    if self.error_counter != err_before {
+      return
     }
   }
 }
@@ -2115,10 +2219,18 @@ fn Interpreter::deliver_send_event(
             child.send_event(ev)
             self.collect_child_output(child_id, child)
           }
-          None => self.raise_comm_error("unknown send target '\{t}'")
+          None =>
+            self.raise_comm_error(
+              "unknown send target '\{t}'",
+              sendid=ev.sendid,
+            )
         }
       } else {
-        self.raise_comm_error("unreachable send target '\{t}'")
+        // W3C SCXML 1.0 §6.2.2: syntactically invalid SCXML Event I/O target raises error.execution
+        self.raise_execution_error(
+          "invalid SCXML send target '\{t}'",
+          sendid=ev.sendid,
+        )
       }
   }
 }
