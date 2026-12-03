@@ -153,13 +153,13 @@ receipt=REC-299, sla_timer_fired_after_restore=true, final_completed=true
 
 ## Official W3C SCXML 1.0 IRP Conformance
 
-MoonSCXML pins the official W3C SCXML 1.0 Implementation Report Plan (IRP) ECMAScript conformance corpus (`testdata/w3c_irp/`, 218 files + official `manifest.xml`) and enforces a **100% mandatory CI gate** via `scripts/w3c_irp_harness.py`.
+To keep this repository and the `mooncakes.io` package **100% original Apache-2.0 code** with **zero third-party fixture redistribution**, MoonSCXML does **not** vendor W3C test files. Instead, `scripts/w3c_irp_harness.py --fetch` downloads the pinned upstream W3C SCXML 1.0 IRP corpus (`tklab-tud/uscxml@11013b76a0` + `https://www.w3.org/Voice/2013/scxml-irp/manifest.xml`) on demand into a gitignored cache (`testdata/w3c_irp_cache/`) and enforces a **100% mandatory CI gate** on every push. Offline `moon test` independently runs **50 original Apache-2.0 tests** (including `w3c_spec_conformance_test.mbt` and randomized Appendix D fuzzing).
 
 Reproduce locally:
 
 ```bash
 moon build --target js --deny-warn
-python3 scripts/w3c_irp_harness.py --ci-gate --min-mandatory-pct 100.0
+python3 scripts/w3c_irp_harness.py --fetch --ci-gate --min-mandatory-pct 100.0
 ```
 
 | Conformance Category | Result |
@@ -213,10 +213,10 @@ moon test --target wasm-gc --deny-warn
 moon test --target wasm --deny-warn
 moon test --target js --deny-warn
 moon bench --release --target wasm-gc
-python3 scripts/w3c_irp_harness.py --ci-gate --min-mandatory-pct 100.0
+python3 scripts/w3c_irp_harness.py --fetch --ci-gate --min-mandatory-pct 100.0
 ```
 
-## License & Third-Party Attribution
+## License
 
-- **MoonSCXML source code**: Licensed under the [Apache License 2.0](LICENSE) (`Copyright 2026 TIMI0821`).
-- **W3C SCXML 1.0 IRP test fixtures (`testdata/w3c_irp/`)**: Derived from the official W3C SCXML 1.0 Implementation Report Plan (via `tklab-tud/uscxml` ECMAScript transforms and W3C `manifest.xml`), governed by the W3C Software and Document Notice and License. See [testdata/w3c_irp/NOTICE.md](testdata/w3c_irp/NOTICE.md).
+- **MoonSCXML (`TIMI0821/scxml`)**: 100% original code licensed under the OSI-approved [Apache License 2.0](LICENSE) (`Copyright 2026 TIMI0821`).
+- **External Conformance Fixtures**: No third-party W3C or `uscxml` test fixtures are vendored or redistributed in this repository or in the `mooncakes.io` package. Running `scripts/w3c_irp_harness.py --fetch` downloads upstream fixtures directly from W3C / `tklab-tud/uscxml` at test time into a gitignored local cache for independent conformance verification.

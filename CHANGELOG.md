@@ -2,6 +2,15 @@
 
 All notable changes to **MoonSCXML (`TIMI0821/scxml`)** are documented in this file.
 
+## [0.3.0] - 2026-12-03
+
+### Changed (Licensing & Distribution Hygiene)
+- **Zero Third-Party Fixture Redistribution**: Removed vendored `testdata/w3c_irp/` third-party XML files from both the Git repository and the published `mooncakes.io` package so 100% of all distributed files are original `Apache-2.0` code authored by `TIMI0821`.
+- **On-Demand Pinned W3C IRP Fetcher**: Upgraded `scripts/w3c_irp_harness.py` (`--fetch`) to download the pinned upstream W3C SCXML 1.0 IRP fixtures (`tklab-tud/uscxml@11013b76a0` + `w3.org/Voice/2013/scxml-irp/manifest.xml`) on demand into gitignored `testdata/w3c_irp_cache/`, continuing to enforce **178 / 178 (100.0%)** in CI without redistributing third-party files.
+
+### Added
+- **`w3c_spec_conformance_test.mbt`**: 10 new 100%-original `Apache-2.0` offline conformance tests covering W3C SCXML 1.0 §3.2, §3.8–3.10, §4.6, §5.7, §5.10, §6.2, §6.4, and Appendix D (bringing the offline `moon test` suite to **50 / 50**).
+
 ## [0.2.0] - 2026-12-03
 
 ### Added

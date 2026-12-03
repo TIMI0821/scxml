@@ -57,10 +57,10 @@ jobs:
             cat /tmp/out_wasmgc.txt
           done
 
-      - name: Run Official W3C SCXML 1.0 IRP Conformance Gate (178/178 = 100%)
+      - name: Run Official W3C SCXML 1.0 IRP Conformance Gate (178/178 = 100%, fetched on demand)
         run: |
           moon build --target js --deny-warn
-          python3 scripts/w3c_irp_harness.py --ci-gate --min-mandatory-pct 100.0
+          python3 scripts/w3c_irp_harness.py --fetch --ci-gate --min-mandatory-pct 100.0
 
       - name: Run release performance benchmarks (wasm-gc)
         run: moon bench --release --target wasm-gc

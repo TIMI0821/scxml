@@ -5,7 +5,7 @@
 - **项目名称**：MoonSCXML：W3C SCXML 1.0 状态图引擎与有界模型检测器的 MoonBit 实现
 - **GitHub 仓库链接**：https://github.com/TIMI0821/scxml
 - **项目方向**：MoonBit 形式化状态图基础库 / 工作流与协议验证基础设施
-- **是否为移植项目**：否（基于 W3C SCXML 1.0 国际公开标准与 Appendix D 算法原创实现；一致性验证固定引用官方 W3C SCXML 1.0 IRP 测试语料）
+- **是否为移植项目**：否（基于 W3C SCXML 1.0 国际公开标准与 Appendix D 算法从零原创实现；不向仓库或发布包内再分发任何第三方测试语料，所有仓库与发布包文件均为原创 Apache-2.0 代码）
 
 ## 项目简介
 
@@ -34,6 +34,6 @@ MoonSCXML 是面向 MoonBit 生态的纯原生 **W3C SCXML 1.0 状态图执行�
 ## 标准参考、范围边界与许可证说明
 
 - **参考标准**：W3C State Chart XML (SCXML) 1.0 Recommendation（https://www.w3.org/TR/scxml/）
-- **一致性测试语料**：W3C SCXML 1.0 IRP（https://www.w3.org/Voice/2013/scxml-irp/manifest.xml 与 `tklab-tud/uscxml`，遵循 W3C Software and Document Notice and License，详见 `testdata/w3c_irp/NOTICE.md`）
+- **外部一致性验证方式**：仓库与 `mooncakes.io` 包**不包含、不再分发任何第三方 W3C 测试文件**；离线运行 `moon test` 执行 50 项原创 Apache-2.0 测试，CI 与本地可通过 `scripts/w3c_irp_harness.py --fetch` 按需从上游实时拉取固定版本 W3C SCXML 1.0 IRP 语料（缓存于 `.gitignore` 目录）执行 178 / 178（100%）一致性门禁。
 - **明确边界**：纯 Sans-I/O 确定性内核显式排除需常驻 HTTP 服务的可选 BasicHTTP 处理器（12 项）及人工交互 IRP 用例（9 项），全部在一致性报告中透明标注。
-- **本项目许可证**：Apache-2.0
+- **本项目许可证**：Apache-2.0（覆盖仓库与发布包全部源码，零第三方版权文件混入）
