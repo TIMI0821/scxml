@@ -44,3 +44,38 @@ test "modelcheck: detects non-final deadlock state with shortest trace" {
   assert_eq(report.deadlocks[0].event_trace, ["start"])
   assert_eq(report.deadlocks[0].leaf_states, ["stuck"])
 }
+
+///|
+test "modelcheck: CTL liveness detects livelock trap cycle vs live protocol" {
+  let livelock_xml =
+    #|<scxml version="1.0" initial="idle">
+    #|  <state id="idle">
+    #|    <transition event="ok" target="done"/>
+    #|    <transition event="bad" target="trap_a"/>
+    #|  </state>
+    #|  <state id="trap_a"><transition event="tick" target="trap_b"/></state>
+    #|  <state id="trap_b"><transition event="tick" target="trap_a"/></state>
+    #|  <final id="done"/>
+    #|</scxml>
+  let doc = parse_scxml(livelock_xml)
+  // No deadlocks (trap_a <-> trap_b keeps transitioning!), YET liveness catches the livelock!
+  let mc = model_check(doc)
+  assert_eq(mc.deadlocks.length(), 0)
+  let live = check_liveness(doc)
+  assert_false(live.is_live())
+  assert_eq(live.trap_states.length(), 2)
+  assert_eq(live.trap_states[0].event_trace, ["bad"])
+
+  // Multi-invariant check + reachability graph export
+  let invs = check_invariants(doc, [
+    ("never-trap", "!In('trap_a')"),
+    ("always-valid", "true"),
+  ])
+  assert_eq(invs.length(), 1)
+  assert_eq(invs[0].event_trace, ["bad"])
+
+  let graph = to_reachability_mermaid(doc)
+  assert_true(graph.contains("flowchart LR"))
+  assert_true(graph.contains("finalState"))
+  assert_true(graph.contains("trap_a"))
+}

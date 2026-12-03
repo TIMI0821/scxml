@@ -411,3 +411,296 @@ pub fn find_shortest_path(
   }
   None
 }
+
+///|
+/// Result of CTL `AG EF (goal)` liveness & livelock-freedom verification.
+#derive(Eq, Debug)
+pub(all) struct LivenessReport {
+  explored_states : Int32
+  goal_states : Int32
+  truncated : Bool
+  trap_states : Array[Counterexample]
+}
+
+///|
+pub fn LivenessReport::is_live(self : LivenessReport) -> Bool {
+  self.trap_states.is_empty() && !self.truncated
+}
+
+///|
+/// Verify CTL liveness `AG EF (goal)` via reverse-BFS over the explored state
+/// graph: checks that EVERY reachable state can still reach a state satisfying
+/// `goal_cond` (or any top-level `<final>` state if `goal_cond` is `None`).
+///
+/// Any state trapped in a livelock cycle or dead-end with no path to the goal
+/// is returned in `trap_states` along with its shortest event trace from start.
+pub fn check_liveness(
+  doc : ScxmlDoc,
+  goal_cond~ : String? = None,
+  events~ : Array[String] = [],
+  max_states~ : Int32 = 500,
+) -> LivenessReport {
+  let alphabet = if events.is_empty() {
+    extract_event_alphabet(doc)
+  } else {
+    events
+  }
+  let init = Interpreter::new(doc, record_trace=false, max_microsteps=500)
+  init.start()
+
+  let fp_to_idx : Map[String, Int32] = Map([])
+  let nodes : Array[(Interpreter, Array[String])] = []
+  let rev_adj : Array[Array[Int32]] = []
+  let init_fp = state_fingerprint(init)
+  fp_to_idx.set(init_fp, 0)
+  nodes.push((init, []))
+  rev_adj.push([])
+
+  let mut truncated = false
+  let mut head = 0
+  while head < nodes.length() {
+    let cur_idx = head
+    let (cur, trace) = nodes[head]
+    head += 1
+    if !cur.running {
+      continue
+    }
+    for ev_name in alphabet {
+      let next_interp = cur.clone_state()
+      next_interp.send(ev_name)
+      let next_fp = state_fingerprint(next_interp)
+      match fp_to_idx.get(next_fp) {
+        Some(dst_idx) =>
+          if !rev_adj[dst_idx].contains(cur_idx) {
+            rev_adj[dst_idx].push(cur_idx)
+          }
+        None =>
+          if nodes.length() >= max_states {
+            truncated = true
+          } else {
+            let dst_idx = nodes.length()
+            fp_to_idx.set(next_fp, dst_idx)
+            let next_trace = trace.copy()
+            next_trace.push(ev_name)
+            nodes.push((next_interp, next_trace))
+            rev_adj.push([cur_idx])
+          }
+      }
+    }
+  }
+
+  // Identify goal nodes and run reverse BFS to find all states that can reach a goal
+  let can_reach_goal : Array[Bool] = Array::make(nodes.length(), false)
+  let rqueue : Array[Int32] = []
+  let mut goal_states = 0
+  for i = 0; i < nodes.length(); i = i + 1 {
+    let (st, _) = nodes[i]
+    let is_goal = match goal_cond {
+      None => !st.running
+      Some(expr) => {
+        let r : Result[DmValue, ScxmlError] = Ok(
+          eval_expr(expr, st.env, fn(id) { st.is_in(id) }),
+        ) catch {
+          e => Err(e)
+        }
+        match r {
+          Ok(v) => v.is_truthy()
+          Err(_) => false
+        }
+      }
+    }
+    if is_goal {
+      goal_states += 1
+      can_reach_goal[i] = true
+      rqueue.push(i)
+    }
+  }
+
+  let mut rhead = 0
+  while rhead < rqueue.length() {
+    let u = rqueue[rhead]
+    rhead += 1
+    for prev in rev_adj[u] {
+      if !can_reach_goal[prev] {
+        can_reach_goal[prev] = true
+        rqueue.push(prev)
+      }
+    }
+  }
+
+  let traps : Array[Counterexample] = []
+  let goal_desc = match goal_cond {
+    Some(g) => g
+    None => "<final>"
+  }
+  for i = 0; i < nodes.length(); i = i + 1 {
+    if !can_reach_goal[i] {
+      let (st, trace) = nodes[i]
+      traps.push({
+        reason: "liveness violation: no path from this state to goal '\{goal_desc}'",
+        event_trace: trace.copy(),
+        leaf_states: st.active_leaf_states(),
+        all_active_states: st.active_states(),
+      })
+    }
+  }
+  {
+    explored_states: nodes.length(),
+    goal_states,
+    truncated,
+    trap_states: traps,
+  }
+}
+
+///|
+/// Verify multiple named safety invariants `(name, expr)` in a single bounded BFS pass.
+pub fn check_invariants(
+  doc : ScxmlDoc,
+  invariants : Array[(String, String)],
+  events~ : Array[String] = [],
+  max_states~ : Int32 = 500,
+) -> Array[Counterexample] {
+  let alphabet = if events.is_empty() {
+    extract_event_alphabet(doc)
+  } else {
+    events
+  }
+  let init = Interpreter::new(doc, record_trace=false, max_microsteps=500)
+  init.start()
+  let visited : Map[String, Bool] = Map([])
+  visited.set(state_fingerprint(init), true)
+  let queue : Array[(Interpreter, Array[String])] = [(init, [])]
+  let violations : Array[Counterexample] = []
+  let mut head = 0
+  while head < queue.length() {
+    let (cur, trace) = queue[head]
+    head += 1
+    for inv in invariants {
+      let (label, cond_expr) = inv
+      let ok_res : Result[DmValue, ScxmlError] = Ok(
+        eval_expr(cond_expr, cur.env, fn(id) { cur.is_in(id) }),
+      ) catch {
+        e => Err(e)
+      }
+      let holds = match ok_res {
+        Ok(v) => v.is_truthy()
+        Err(_) => false
+      }
+      if !holds {
+        violations.push({
+          reason: "invariant '\{label}' (\{cond_expr}) violated",
+          event_trace: trace.copy(),
+          leaf_states: cur.active_leaf_states(),
+          all_active_states: cur.active_states(),
+        })
+      }
+    }
+    if !cur.running {
+      continue
+    }
+    for ev_name in alphabet {
+      let next = cur.clone_state()
+      next.send(ev_name)
+      let fp = state_fingerprint(next)
+      if visited.get(fp) is None && visited.length() < max_states {
+        visited.set(fp, true)
+        let next_trace = trace.copy()
+        next_trace.push(ev_name)
+        queue.push((next, next_trace))
+      }
+    }
+  }
+  violations
+}
+
+///|
+/// Export the explored bounded state-space reachability graph as a Mermaid
+/// `flowchart LR` diagram, highlighting final states in green and deadlocks in red.
+pub fn to_reachability_mermaid(
+  doc : ScxmlDoc,
+  events~ : Array[String] = [],
+  max_states~ : Int32 = 64,
+) -> String {
+  let alphabet = if events.is_empty() {
+    extract_event_alphabet(doc)
+  } else {
+    events
+  }
+  let init = Interpreter::new(doc, record_trace=false, max_microsteps=500)
+  init.start()
+
+  let fp_to_idx : Map[String, Int32] = Map([])
+  let nodes : Array[Interpreter] = [init]
+  let edges : Array[(Int32, Int32, String)] = []
+  fp_to_idx.set(state_fingerprint(init), 0)
+
+  let mut head = 0
+  while head < nodes.length() {
+    let cur_idx = head
+    let cur = nodes[head]
+    head += 1
+    if !cur.running {
+      continue
+    }
+    let cur_fp = state_fingerprint(cur)
+    for ev_name in alphabet {
+      let next = cur.clone_state()
+      next.send(ev_name)
+      let next_fp = state_fingerprint(next)
+      if next_fp == cur_fp {
+        continue
+      }
+      let dst_idx = match fp_to_idx.get(next_fp) {
+        Some(i) => i
+        None =>
+          if nodes.length() < max_states {
+            let i = nodes.length()
+            fp_to_idx.set(next_fp, i)
+            nodes.push(next)
+            i
+          } else {
+            -1
+          }
+      }
+      if dst_idx >= 0 {
+        edges.push((cur_idx, dst_idx, ev_name))
+      }
+    }
+  }
+
+  let has_out : Array[Bool] = Array::make(nodes.length(), false)
+  for e in edges {
+    let (src, _, _) = e
+    has_out[src] = true
+  }
+
+  let buf = StringBuilder()
+  buf.write_string("flowchart LR\n")
+  buf.write_string(
+    "  classDef finalState fill:#dcfce7,stroke:#16a34a,stroke-width:2px\n",
+  )
+  buf.write_string(
+    "  classDef deadlockState fill:#fee2e2,stroke:#dc2626,stroke-width:2px\n",
+  )
+  for i = 0; i < nodes.length(); i = i + 1 {
+    let leaves = nodes[i].active_leaf_states()
+    let lbl = StringBuilder()
+    for j = 0; j < leaves.length(); j = j + 1 {
+      if j > 0 {
+        lbl.write_string(" + ")
+      }
+      lbl.write_string(leaves[j])
+    }
+    buf.write_string("  S\{i}[\"\{lbl.to_string()}\"]\n")
+    if !nodes[i].running {
+      buf.write_string("  class S\{i} finalState\n")
+    } else if !has_out[i] {
+      buf.write_string("  class S\{i} deadlockState\n")
+    }
+  }
+  for e in edges {
+    let (src, dst, ev) = e
+    buf.write_string("  S\{src} -->|\"\{ev}\"| S\{dst}\n")
+  }
+  buf.to_string()
+}
