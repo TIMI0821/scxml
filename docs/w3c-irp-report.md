@@ -1,6 +1,6 @@
 # W3C SCXML 1.0 Implementation Report Plan (IRP) Conformance Report
 
-Generated automatically by `python3 scripts/w3c_irp_harness.py` against the pinned official W3C SCXML 1.0 ECMAScript IRP corpus (`testdata/w3c_irp/`).
+Generated automatically by `python3 scripts/w3c_irp_harness.py --fetch` against the pinned upstream W3C SCXML 1.0 IRP corpus (`uscxml@11013b76a0` + `w3.org/Voice/2013/scxml-irp/manifest.xml`, fetched on demand and never redistributed in this repository).
 
 ## Summary
 
@@ -11,14 +11,14 @@ Generated automatically by `python3 scripts/w3c_irp_harness.py` against the pinn
 | In-scope optional tests passed | **21 / 21** |
 | Total in-scope tests passed | **178 / 178 (100.0%)** |
 | Appendix D legal-configuration violations | **0** |
-| Out-of-scope (explicitly categorized) | **22** (`manual`: 9, `external_io`: 0, `http_io`: 12, `missing_file`: 1) |
-| Harness wall-clock runtime | 2.89s |
+| Out-of-scope (explicitly categorized) | **22** (`http_io`: 12, `manual`: 9, `missing_file`: 1) |
+| Harness wall-clock runtime | 2.93s |
 
 ## Scope Boundaries (Honest Accounting)
 
 MoonSCXML is a pure, deterministic, sandboxed Sans-I/O W3C SCXML 1.0 statechart engine (`<data src>` and `<invoke src/srcexpr>` are resolved via a pluggable pure `resolver` callback with zero host syscalls):
-- `manual`: W3C assertions marked `manual="true"` in `manifest.xml` requiring interactive human/harness intervention.
 - `http_io`: Optional BasicHTTP Event I/O Processor (`#BasicHTTPEventProcessor`) tests requiring a live HTTP server.
+- `manual`: W3C assertions marked `manual="true"` in `manifest.xml` requiring interactive human/harness intervention.
 - `missing_file`: Manifest entry with no rendered ECMAScript `.scxml` fixture in the official W3C IRP corpus.
 
 ## Remaining In-Scope Failures (if any)

@@ -3,31 +3,42 @@
 Official W3C SCXML 1.0 Implementation Report Plan (IRP) Conformance Harness
 for MoonSCXML (`TIMI0821/scxml`).
 
-Runs the pinned W3C SCXML 1.0 ECMAScript IRP test corpus (`testdata/w3c_irp/`)
-through the compiled MoonBit interpreter (`cmd/main`), checks both W3C
-`<final id="pass">` outcomes and Appendix D legal-configuration invariants,
-and can emit a full Markdown conformance report or enforce a CI regression gate.
+To keep this repository and the published `mooncakes.io` package 100% original
+Apache-2.0 source code without redistributing third-party test fixtures, this
+harness downloads the pinned upstream W3C SCXML 1.0 IRP corpus on demand into
+the gitignored cache directory `testdata/w3c_irp_cache/`, runs every in-scope
+test through the compiled MoonBit interpreter (`cmd/main`), verifies both
+W3C `<final id="pass">` outcomes and Appendix D legal-configuration invariants,
+and can emit a Markdown conformance summary or enforce a CI regression gate.
 """
 
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import io
 import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
+import tarfile
 import time
+import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Optional
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CORPUS_DIR = ROOT / "testdata" / "w3c_irp"
-MANIFEST_PATH = CORPUS_DIR / "manifest.xml"
+CACHE_DIR = ROOT / "testdata" / "w3c_irp_cache"
+MANIFEST_PATH = CACHE_DIR / "manifest.xml"
 JS_BUNDLE = ROOT / "_build" / "js" / "debug" / "build" / "cmd" / "main" / "main.js"
+
+# Pinned immutable upstream sources (fetched on demand, never redistributed)
+USCXML_COMMIT = "11013b76a02d1534c7375a70f77efd2463798ddd"
+USCXML_TARBALL_URL = f"https://github.com/tklab-tud/uscxml/archive/{USCXML_COMMIT}.tar.gz"
+W3C_MANIFEST_URL = "https://www.w3.org/Voice/2013/scxml-irp/manifest.xml"
 
 
 @dataclass
@@ -39,7 +50,7 @@ class TestCase:
     manual: bool
     scxml_file: Optional[pathlib.Path]
     description: str
-    scope: str  # in_scope | manual | http_io | external_io | missing_file
+    scope: str  # in_scope | manual | http_io | missing_file
 
 
 @dataclass
@@ -49,6 +60,60 @@ class TestResult:
     detail: str
     steps: int = 0
     legal_errors: int = 0
+
+
+def fetch_corpus(force: bool = False) -> None:
+    if not force and MANIFEST_PATH.exists() and any(CACHE_DIR.glob("test*.scxml")):
+        return
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    print(f"Fetching pinned W3C SCXML 1.0 IRP fixtures (uscxml@{USCXML_COMMIT[:10]}) into {CACHE_DIR.relative_to(ROOT)} ...")
+
+    req = urllib.request.Request(
+        USCXML_TARBALL_URL,
+        headers={"User-Agent": "MoonSCXML-W3C-IRP-Harness/0.3"},
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        raw_tar = resp.read()
+
+    ecma_prefix = f"uscxml-{USCXML_COMMIT}/test/w3c/ecma/"
+    fallback_manifest_member = f"uscxml-{USCXML_COMMIT}/test/w3c/manifest.xml"
+    extracted = 0
+    fallback_manifest_bytes: Optional[bytes] = None
+
+    with tarfile.open(fileobj=io.BytesIO(raw_tar), mode="r:gz") as tf:
+        for member in tf.getmembers():
+            if not member.isfile():
+                continue
+            if member.name == fallback_manifest_member:
+                f = tf.extractfile(member)
+                if f is not None:
+                    fallback_manifest_bytes = f.read()
+                continue
+            if member.name.startswith(ecma_prefix):
+                rel = member.name[len(ecma_prefix) :]
+                if "/" in rel or not (rel.endswith(".scxml") or rel.endswith(".txt")):
+                    continue
+                f = tf.extractfile(member)
+                if f is not None:
+                    (CACHE_DIR / rel).write_bytes(f.read())
+                    extracted += 1
+
+    # Fetch official W3C manifest.xml directly (fall back to pinned archive copy if w3.org is unreachable)
+    try:
+        mreq = urllib.request.Request(
+            W3C_MANIFEST_URL,
+            headers={"User-Agent": "MoonSCXML-W3C-IRP-Harness/0.3"},
+        )
+        with urllib.request.urlopen(mreq, timeout=30) as mresp:
+            MANIFEST_PATH.write_bytes(mresp.read())
+    except Exception as exc:
+        if fallback_manifest_bytes is not None:
+            print(f"Warning: could not fetch w3.org manifest directly ({exc}); using pinned archive manifest.xml")
+            MANIFEST_PATH.write_bytes(fallback_manifest_bytes)
+        else:
+            raise
+
+    print(f"Prepared {extracted} fixture files + manifest.xml in {CACHE_DIR.relative_to(ROOT)}")
 
 
 def classify_scope(manual: bool, scxml_path: Optional[pathlib.Path], specnum: str, specid: str) -> str:
@@ -65,7 +130,6 @@ def classify_scope(manual: bool, scxml_path: Optional[pathlib.Path], specnum: st
         or "basichttp" in specid.lower()
     ):
         return "http_io"
-    # `<data src>` and `<invoke src/srcexpr>` are resolved via MoonSCXML's Sans-I/O ResourceResolver!
     return "in_scope"
 
 
@@ -92,12 +156,12 @@ def load_manifest() -> list[TestCase]:
             scxml_file: Optional[pathlib.Path] = None
             if start_el is not None:
                 uri = start_el.attrib.get("uri", "")
-                stem = pathlib.Path(uri).stem  # e.g., test355
-                cand = CORPUS_DIR / f"{stem}.scxml"
+                stem = pathlib.Path(uri).stem
+                cand = CACHE_DIR / f"{stem}.scxml"
                 if cand.exists():
                     scxml_file = cand
             if scxml_file is None:
-                cand = CORPUS_DIR / f"test{tid}.scxml"
+                cand = CACHE_DIR / f"test{tid}.scxml"
                 if cand.exists():
                     scxml_file = cand
 
@@ -126,11 +190,11 @@ def run_one(case: TestCase) -> TestResult:
     env["SCXML_SRC"] = src
     env["SCXML_MAX_DELAY_MS"] = "30000"
     env["SCXML_MAX_MICROSTEPS"] = "400"
-    # Populate Sans-I/O virtual file map for any referenced `file:...` resources in corpus
+
     referenced: dict[str, str] = {}
     for m in re.finditer(r"file:([A-Za-z0-9_.\-]+)", src):
         fname = m.group(1)
-        fpath = CORPUS_DIR / fname
+        fpath = CACHE_DIR / fname
         if fpath.exists():
             referenced[fname] = fpath.read_text(encoding="utf-8", errors="replace")
     if referenced:
@@ -154,7 +218,6 @@ def run_one(case: TestCase) -> TestResult:
         err_msg = (proc.stderr.strip() or out or f"exit {proc.returncode}")[:200]
         return TestResult(case=case, status="ERROR", detail=err_msg)
 
-    # Take last JSON line
     last_line = out.splitlines()[-1]
     try:
         data = json.loads(last_line)
@@ -197,20 +260,6 @@ def run_one(case: TestCase) -> TestResult:
     )
 
 
-def ensure_built() -> None:
-    if not JS_BUNDLE.exists():
-        res = subprocess.run(
-            ["moon", "build", "--target", "js", "--deny-warn"],
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-        )
-        if res.returncode != 0:
-            print(res.stdout)
-            print(res.stderr, file=sys.stderr)
-            sys.exit(res.returncode)
-
-
 def write_report(
     path: pathlib.Path,
     results: list[TestResult],
@@ -235,7 +284,7 @@ def write_report(
     lines: list[str] = [
         "# W3C SCXML 1.0 Implementation Report Plan (IRP) Conformance Report",
         "",
-        "Generated automatically by `python3 scripts/w3c_irp_harness.py` against the pinned official W3C SCXML 1.0 ECMAScript IRP corpus (`testdata/w3c_irp/`).",
+        f"Generated automatically by `python3 scripts/w3c_irp_harness.py --fetch` against the pinned upstream W3C SCXML 1.0 IRP corpus (`uscxml@{USCXML_COMMIT[:10]}` + `w3.org/Voice/2013/scxml-irp/manifest.xml`, fetched on demand and never redistributed in this repository).",
         "",
         "## Summary",
         "",
@@ -246,14 +295,14 @@ def write_report(
         f"| In-scope optional tests passed | **{len(opt_pass)} / {len(opt_in)}** |",
         f"| Total in-scope tests passed | **{len(in_pass)} / {len(in_scope)} ({all_pct:.1f}%)** |",
         f"| Appendix D legal-configuration violations | **{legal_err_total}** |",
-        f"| Out-of-scope (explicitly categorized) | **{len(oos)}** (`manual`: {oos_counts.get('manual', 0)}, `external_io`: {oos_counts.get('external_io', 0)}, `http_io`: {oos_counts.get('http_io', 0)}, `missing_file`: {oos_counts.get('missing_file', 0)}) |",
+        f"| Out-of-scope (explicitly categorized) | **{len(oos)}** (`http_io`: {oos_counts.get('http_io', 0)}, `manual`: {oos_counts.get('manual', 0)}, `missing_file`: {oos_counts.get('missing_file', 0)}) |",
         f"| Harness wall-clock runtime | {elapsed_s:.2f}s |",
         "",
         "## Scope Boundaries (Honest Accounting)",
         "",
         "MoonSCXML is a pure, deterministic, sandboxed Sans-I/O W3C SCXML 1.0 statechart engine (`<data src>` and `<invoke src/srcexpr>` are resolved via a pluggable pure `resolver` callback with zero host syscalls):",
-        "- `manual`: W3C assertions marked `manual=\"true\"` in `manifest.xml` requiring interactive human/harness intervention.",
         "- `http_io`: Optional BasicHTTP Event I/O Processor (`#BasicHTTPEventProcessor`) tests requiring a live HTTP server.",
+        "- `manual`: W3C assertions marked `manual=\"true\"` in `manifest.xml` requiring interactive human/harness intervention.",
         "- `missing_file`: Manifest entry with no rendered ECMAScript `.scxml` fixture in the official W3C IRP corpus.",
         "",
         "## Remaining In-Scope Failures (if any)",
@@ -292,7 +341,8 @@ def write_report(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run W3C SCXML 1.0 IRP conformance suite")
+    parser = argparse.ArgumentParser(description="Run W3C SCXML 1.0 IRP conformance suite (fetched on demand)")
+    parser.add_argument("--fetch", action="store_true", help="Force re-fetch of pinned upstream W3C IRP fixtures")
     parser.add_argument("--rebuild", action="store_true", help="Force `moon build --target js` before running")
     parser.add_argument("--write-report", type=str, default="", help="Write Markdown report to path")
     parser.add_argument("--ci-gate", action="store_true", help="Exit non-zero if pass count drops below threshold")
@@ -305,6 +355,8 @@ def main() -> int:
     parser.add_argument("--show-failures", type=int, default=40, help="Max failure lines to print")
     args = parser.parse_args()
 
+    fetch_corpus(force=args.fetch)
+
     if args.rebuild or not JS_BUNDLE.exists():
         res = subprocess.run(
             ["moon", "build", "--target", "js", "--deny-warn"],
@@ -315,7 +367,6 @@ def main() -> int:
 
     cases = load_manifest()
     t0 = time.perf_counter()
-    results: list[TestResult] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(12, os.cpu_count() or 4)) as ex:
         results = list(ex.map(run_one, cases))
     elapsed = time.perf_counter() - t0

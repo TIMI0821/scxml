@@ -7,3 +7,5 @@ target
 .tools/
 *.log
 uncovered.log
+testdata/w3c_irp_cache/
+scripts/__pycache__/
