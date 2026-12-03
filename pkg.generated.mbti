@@ -9,6 +9,10 @@ import {
 // Values
 pub fn assign_location(String, DmValue, DataEnv, (String) -> Bool) -> Unit raise ScxmlError
 
+pub fn check_invariants(ScxmlDoc, Array[(String, String)], events? : Array[String], max_states? : Int32) -> Array[Counterexample]
+
+pub fn check_liveness(ScxmlDoc, goal_cond? : String?, events? : Array[String], max_states? : Int32) -> LivenessReport
+
 pub fn escape_xml_attr(String) -> String
 
 pub fn eval_expr(String, DataEnv, (String) -> Bool) -> DmValue raise ScxmlError
@@ -43,13 +47,15 @@ pub fn parse_xstate_json(String) -> ScxmlDoc raise ScxmlError
 
 pub fn run_events(String, Array[String]) -> Interpreter raise ScxmlError
 
-pub fn start(String, session_id? : String, record_trace? : Bool) -> Interpreter raise ScxmlError
+pub fn start(String, session_id? : String, record_trace? : Bool, resolver? : ((String) -> String?)?) -> Interpreter raise ScxmlError
 
 pub fn start_xstate(String, session_id? : String) -> Interpreter raise ScxmlError
 
 pub fn to_dot(ScxmlDoc, active? : Array[String]) -> String
 
 pub fn to_mermaid(ScxmlDoc, active? : Array[String]) -> String
+
+pub fn to_reachability_mermaid(ScxmlDoc, events? : Array[String], max_states? : Int32) -> String
 
 pub fn to_scxml_xml(ScxmlDoc) -> String
 
@@ -194,11 +200,16 @@ pub fn Interpreter::active_leaf_states(Self) -> Array[String]
 pub fn Interpreter::active_states(Self) -> Array[String]
 pub fn Interpreter::advance_time(Self, Int64) -> Unit
 pub fn Interpreter::clone_state(Self) -> Self
+pub fn Interpreter::export_snapshot(Self) -> @json.Json
+pub fn Interpreter::export_snapshot_string(Self, indent? : Int32) -> String
+pub fn Interpreter::export_trace_json(Self) -> @json.Json
 pub fn Interpreter::get_var(Self, String) -> DmValue?
 pub fn Interpreter::is_final(Self) -> Bool
 pub fn Interpreter::is_in(Self, String) -> Bool
-pub fn Interpreter::new(ScxmlDoc, session_id? : String, record_trace? : Bool, max_microsteps? : Int32) -> Self
+pub fn Interpreter::new(ScxmlDoc, session_id? : String, record_trace? : Bool, max_microsteps? : Int32, resolver? : ((String) -> String?)?) -> Self
 pub fn Interpreter::pending_timer_count(Self) -> Int32
+pub fn Interpreter::restore_snapshot(ScxmlDoc, @json.Json, record_trace? : Bool, max_microsteps? : Int32, resolver? : ((String) -> String?)?) -> Self raise ScxmlError
+pub fn Interpreter::restore_snapshot_string(ScxmlDoc, String, record_trace? : Bool, max_microsteps? : Int32, resolver? : ((String) -> String?)?) -> Self raise ScxmlError
 pub fn Interpreter::run_delayed_until_done(Self, max_ms? : Int64) -> Unit
 pub fn Interpreter::send(Self, String, data? : DmValue) -> Unit
 pub fn Interpreter::send_event(Self, Event) -> Unit
@@ -219,6 +230,15 @@ pub(all) struct InvokeSpec {
   finalize : Array[Executable]
   span : Span
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LivenessReport {
+  explored_states : Int32
+  goal_states : Int32
+  truncated : Bool
+  trap_states : Array[Counterexample]
+}
+pub fn LivenessReport::is_live(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) struct LogEntry {

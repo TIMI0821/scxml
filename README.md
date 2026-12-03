@@ -2,10 +2,20 @@
 
 [![CI](https://github.com/TIMI0821/scxml/actions/workflows/ci.yml/badge.svg)](https://github.com/TIMI0821/scxml/actions/workflows/ci.yml)
 [![mooncakes.io](https://img.shields.io/badge/mooncakes.io-TIMI0821%2Fscxml-blue)](https://mooncakes.io/docs/TIMI0821/scxml)
-[![W3C SCXML 1.0 IRP](https://img.shields.io/badge/W3C%20SCXML%201.0%20IRP-169%2F169%20(100%25)-brightgreen)](docs/w3c-irp-report.md)
+[![W3C SCXML 1.0 IRP](https://img.shields.io/badge/W3C%20SCXML%201.0%20IRP-178%2F178%20(100%25)-brightgreen)](docs/w3c-irp-report.md)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-green.svg)](LICENSE)
 
-Pure MoonBit implementation of the **W3C SCXML 1.0 Statechart Engine**, **Bounded BFS State-Space Model Checker**, **Bidirectional XState v5 JSON Interop**, and **Mermaid / Graphviz DOT / Standalone SVG Statechart Visualizers** — zero external registry dependencies, verified across all 4 MoonBit targets (`wasm-gc`, `wasm`, `js`, `native`), and passing **169 / 169 (100.0%)** of all in-scope official W3C SCXML 1.0 IRP conformance tests (`151 / 151` mandatory + `18 / 18` optional, `0` Appendix D legal-configuration violations).
+Pure MoonBit implementation of the **W3C SCXML 1.0 Statechart Engine**, **Bounded BFS & CTL Liveness Model Checker**, **Crash-Recovery JSON Snapshot Persistence**, **Bidirectional XState v5 JSON Interop**, and **Mermaid / Graphviz DOT / Standalone SVG Visualizers** — zero external registry dependencies, bit-for-bit deterministic across all 4 MoonBit targets (`wasm-gc`, `wasm`, `js`, `native`), and passing **178 / 178 (100.0%)** of all in-scope official W3C SCXML 1.0 IRP conformance tests (`157 / 157` mandatory + `21 / 21` optional, `0` Appendix D legal-configuration violations).
+
+```mermaid
+flowchart LR
+  Input["SCXML 1.0 XML / XState v5 JSON"] --> Parse["XML 1.0 + SCXML AST & Static Validator"]
+  Parse --> Engine["W3C Appendix D Engine\n(Parallel, History, Virtual Clock, <invoke>, Sans-I/O Resolver)"]
+  Parse --> Verify["Bounded Model Checker\n(Deadlocks, Multi-Invariants, CTL AG EF Liveness)"]
+  Engine --> Snap["JSON Snapshot / Restore\n& Structured Trace Export"]
+  Engine --> Viz["SCXML XML / XState v5 JSON\nMermaid / DOT / SVG"]
+  Verify --> Viz
+```
 
 ## Ecosystem Comparison (Audited 2026-12-02 across 4,205 mooncakes.io Packages)
 
@@ -18,16 +28,16 @@ Prior to `TIMI0821/scxml`, zero packages on `mooncakes.io` implemented W3C SCXML
 | Orthogonal `<parallel>` & `done.state.<id>` | No | Limited | No | **Yes** |
 | Shallow & deep `<history>` restoration | No | No | No | **Yes** |
 | Embedded ECMAScript datamodel (`In()`, functions, DOM) | No | No | No | **Yes** |
-| Deterministic virtual clock (`<send delay>` / `<cancel>`) | No | No | No | **Yes** |
-| Nested `<invoke type="scxml">` sub-machines & `<finalize>` | No | No | No | **Yes** |
-| Bounded BFS Model Checker (deadlocks, safety invariants) | No | No | No | **Yes** |
+| Sans-I/O `ResourceResolver` (`<data src>`, `<invoke src>`) | No | No | No | **Yes** |
+| Deterministic virtual clock & JSON snapshot crash recovery | No | No | Replay only | **Yes** |
+| Bounded BFS + CTL `AG EF` liveness model checker | No | No | No | **Yes** |
 | Bidirectional XState v5 JSON & Mermaid / DOT / SVG | No | No | No | **Yes** |
-| Official W3C SCXML 1.0 IRP Conformance Suite | No | No | No | **169 / 169 (100.0%)** |
+| Official W3C SCXML 1.0 IRP Conformance Suite | No | No | No | **178 / 178 (100.0%)** |
 
 ## Installation & Toolchain
 
 - **Toolchain**: `moonc >= 1.0.0-rc1` (verified on `moonc v1.0.0-rc1+3c0520448`, `moon 0.1.20261126`).
-- **Targets**: `wasm-gc` (default), `wasm`, `js`, `native` (all 4 continuously tested on Linux CI).
+- **Targets**: `wasm-gc` (default), `wasm`, `js`, `native` — verified bit-for-bit identical in Linux CI.
 - **Dependencies**: Pure MoonBit standard library only (`moonbitlang/core/json`, `moonbitlang/core/string`).
 
 ```bash
@@ -67,36 +77,47 @@ test "readme quickstart" {
   let interp = @scxml.start(xml)
   interp.send("start")
   interp.send("retry")
-  interp.send("done")
-  assert_true(interp.is_final())
-  assert_eq(interp.get_var("retries"), Some(@scxml.DNumber(2.0)))
+  // Persist mid-flight state to JSON snapshot and restore cleanly
+  let snap = interp.export_snapshot_string()
+  let resumed = @scxml.Interpreter::restore_snapshot_string(interp.doc, snap)
+  resumed.send("done")
+  assert_true(resumed.is_final())
+  assert_eq(resumed.get_var("retries"), Some(@scxml.DNumber(2.0)))
   let report = @scxml.model_check(interp.doc)
   assert_true(report.is_clean())
+  assert_true(@scxml.check_liveness(interp.doc).is_live())
 }
 ```
 
 ### Running the Examples & Expected Output
 
-Run the minimal quickstart:
-
-```bash
-moon run examples/quickstart
-```
-
-Expected output:
+1. **Minimal Quickstart** (`moon run examples/quickstart`):
 
 ```text
 final=true, retries=2, active=[completed]
 model_check: explored=7, clean=true
 ```
 
-Run all 4 end-to-end showcase scenarios (Autonomous Drone parallel + deep history + watchdog timers, E-Commerce `<invoke>` sub-machine, Smart-Lock Formal Verification, and XState v5 JSON + Mermaid/DOT/SVG export):
+2. **RFC 9293 TCP Connection Lifecycle Formal Verification** (`moon run examples/tcp_protocol_verifier`):
 
-```bash
-moon run cmd/main
+```text
+=== RFC 9293 TCP Statechart Formal Verification ===
+static_valid=true
+explored_states=11, unreachable=0, deadlocks=0, legal_config_errors=0
+liveness_AG_EF_CLOSED=true, trap_states=0
+shortest_path_to_ESTABLISHED=[active_open -> rcv_syn_ack]
+reachability_mermaid_chars=813, svg_chars=7527
 ```
 
-Expected output:
+3. **Order Fulfillment Saga with Sans-I/O `<invoke src>` & Crash-Recovery Snapshot** (`moon run examples/snapshot_workflow`):
+
+```text
+=== Order Saga Crash-Recovery Snapshot Demo ===
+snapshot_bytes=463
+receipt=REC-299, sla_timer_fired_after_restore=true, final_completed=true
+```
+
+4. **All 4 Built-in CLI Showcase Scenarios** (`moon run cmd/main`):
 
 ```text
 ================================================================
@@ -122,12 +143,13 @@ Expected output:
 | Promised Capability | Implementation | Executable Evidence |
 | --- | --- | --- |
 | Pure XML 1.0 parser & serializer | `xml.mbt`, `span.mbt` (`parse_xml`, `XmlElement::to_xml_string`) | `xml_parser_wbtest.mbt`, `comprehensive_test.mbt` |
-| SCXML 1.0 AST & static validator | `ast.mbt`, `parser.mbt`, `validator.mbt` (`parse`, `validate`, `is_valid`) | `xml_parser_wbtest.mbt`, `comprehensive_test.mbt` |
-| Embedded ECMAScript datamodel | `expr.mbt` (`eval_expr`, `exec_script`, `assign_location`, `DmValue`) | `expr_wbtest.mbt`, W3C IRP B.2 (`test452`/`453`/`561`/`562`) |
-| W3C Appendix D statechart engine | `engine.mbt`, `scxml.mbt` (`start`, `run_events`, `Interpreter`) | `engine_wbtest.mbt`, **169/169 W3C IRP**, `property_invariants_test.mbt` |
-| Bounded BFS model checker | `modelcheck.mbt` (`model_check`, `find_shortest_path`, `verify_legal_configuration`) | `modelcheck_wbtest.mbt`, `comprehensive_test.mbt`, `cmd/main` `[3/4]` |
-| XState v5 JSON & Mermaid/DOT/SVG | `xstate.mbt`, `export.mbt` (`from_xstate_json`, `to_xstate_json`, `to_mermaid`, `to_dot`, `to_svg`) | `scxml_test.mbt`, `property_invariants_test.mbt`, `cmd/main` `[4/4]` |
-| Multi-target release & benchmarks | `.github/workflows/ci.yml`, `bench_test.mbt` | 4-target CI (`wasm-gc`/`wasm`/`js`/`native`), `moon bench` |
+| SCXML 1.0 AST & static validator | `ast.mbt`, `parser.mbt`, `validator.mbt` (`parse`, `validate`, `is_valid`) | `xml_parser_wbtest.mbt`, `edge_cases_test.mbt` |
+| Embedded ECMAScript datamodel | `expr.mbt` (`eval_expr`, `exec_script`, `assign_location`, `DmValue`) | `expr_wbtest.mbt`, `edge_cases_test.mbt`, W3C IRP B.2 |
+| W3C Appendix D engine + Sans-I/O `ResourceResolver` | `engine.mbt`, `scxml.mbt` (`start`, `Interpreter`, `resolver~`) | `engine_wbtest.mbt`, **178/178 W3C IRP**, `property_invariants_test.mbt` |
+| JSON snapshot persistence & trace export | `snapshot.mbt` (`export_snapshot`, `restore_snapshot`, `export_trace_json`) | `snapshot_wbtest.mbt`, `examples/snapshot_workflow` |
+| Bounded BFS + CTL `AG EF` liveness model checker | `modelcheck.mbt` (`model_check`, `check_liveness`, `check_invariants`, `to_reachability_mermaid`) | `modelcheck_wbtest.mbt`, `examples/tcp_protocol_verifier` |
+| XState v5 JSON & Mermaid/DOT/SVG | `xstate.mbt`, `export.mbt` (`from_xstate_json`, `to_xstate_json`, `to_mermaid`, `to_dot`, `to_svg`) | `scxml_test.mbt`, `edge_cases_test.mbt`, `property_invariants_test.mbt` |
+| Cross-backend determinism & benchmarks | `.github/workflows/ci.yml`, `bench_test.mbt` | 4-target CI (`wasm-gc`==`js`==`native` diff), `moon bench` |
 
 ## Official W3C SCXML 1.0 IRP Conformance
 
@@ -142,11 +164,11 @@ python3 scripts/w3c_irp_harness.py --ci-gate --min-mandatory-pct 100.0
 
 | Conformance Category | Result |
 | --- | --- |
-| In-scope **mandatory** W3C SCXML 1.0 IRP assertions | **151 / 151 (100.0%)** |
-| In-scope **optional** W3C SCXML 1.0 IRP assertions | **18 / 18 (100.0%)** |
-| **Total in-scope W3C SCXML 1.0 IRP tests** | **169 / 169 (100.0%)** |
+| In-scope **mandatory** W3C SCXML 1.0 IRP assertions | **157 / 157 (100.0%)** |
+| In-scope **optional** W3C SCXML 1.0 IRP assertions | **21 / 21 (100.0%)** |
+| **Total in-scope W3C SCXML 1.0 IRP tests** | **178 / 178 (100.0%)** |
 | Appendix D legal-configuration invariant violations | **0** |
-| Out-of-scope manifest entries (explicitly categorized) | **31** (`manual`, `http_io`, `external_io`) |
+| Out-of-scope manifest entries (explicitly categorized) | **22** (`http_io`: 12, `manual`: 9, `missing_file`: 1) |
 
 See the complete per-test report in [docs/w3c-irp-report.md](docs/w3c-irp-report.md).
 
@@ -157,7 +179,9 @@ See the complete per-test report in [docs/w3c-irp-report.md](docs/w3c-irp-report
 3. **W3C §3.8 / §3.9 block isolation & §4.9 error abort** (`2febecc`) — W3C `test376`/`test378` caught that sibling `<onentry>`/`<onexit>` blocks must isolate errors while `test152`/`test156`/`test159`/`test457` require aborting remaining statements inside the failing block.
 4. **`<donedata>` errors, `_event` required keys, `<send>` target/sendid, and `Array.prototype.concat`** (`2febecc`) — resolved `test343`, `test488`, `test330`, `test332`, `test194`, `test525`, and `test460`.
 5. **Appendix D `exitInterpreter()` `<onexit>`, `<invoke>` param/namelist scoping, `autoforward`, and child virtual clock** (`fbead9a`) — resolved `test207`, `test229`, `test236`, `test240`, `test243`, `test244`, `test245`, and `test554`.
-6. **First-class JS functions, constructors, XML DOM helpers & whitespace normalization** (`53a081b`) — fixed `function(...)` vs global call lookahead and raw XML preservation in DOM objects, resolving `test224`, `test452`, `test453`, `test530`, `test561`, and `test562` to reach **169 / 169 (100.0%)**.
+6. **First-class JS functions, constructors, XML DOM helpers & whitespace normalization** (`53a081b`) — fixed `function(...)` vs global call lookahead and raw XML preservation in DOM objects (`test224`, `test452`, `test453`, `test530`, `test561`, `test562`).
+7. **Sans-I/O `ResourceResolver` & `instanceof`** (`d857366`) — added pluggable `<data src>` / `<invoke src/srcexpr>` resolution without host syscalls (`test216`, `test226`, `test239`, `test242`, `test276`, `test446`, `test552`, `test557`, `test558`) to reach **178 / 178 (100.0%)**.
+8. **XState v5 root `"type": "parallel"` machines** (`a433673`) — caught by `edge_cases_test.mbt`; root parallel configs now wrap regions inside a top-level `<parallel>` node.
 
 ## Benchmarks
 
@@ -172,12 +196,11 @@ Reproducible with `moon bench --release --target wasm-gc` (measured on MoonBit `
 
 ## Explicit Scope Boundaries
 
-MoonSCXML is intentionally a **pure, deterministic, sandboxed in-memory engine** with zero filesystem or network syscalls:
+MoonSCXML is intentionally a **pure, deterministic, sandboxed Sans-I/O engine** with zero filesystem or network syscalls inside the core library:
 
-- **BasicHTTP Event I/O Processor (`#BasicHTTPEventProcessor`)**: Optional HTTP server I/O tests (`http_io`) are outside the core library scope (applications can bridge HTTP requests via `interp.send_event(...)`).
-- **External URI loading (`file://` / HTTP `src=`)**: `<data src>`, `<script src>`, and `<invoke src>` external file fetches (`external_io`) are excluded to keep execution deterministic across `wasm-gc`, `wasm`, `js`, and `native`.
-- **Manual W3C IRP tests**: Assertions marked `manual="true"` in `manifest.xml` require interactive external test harnesses.
-- **ECMAScript datamodel**: Implements a practical pure-MoonBit ECMAScript subset covering SCXML expressions, statements, first-class functions, constructors, `Math`/`JSON`/`Array`/`Object`/`String` methods, and XML DOM helpers rather than a full ES2024 VM.
+- **BasicHTTP Event I/O Processor (`#BasicHTTPEventProcessor`, 12 tests)**: Optional HTTP server I/O tests require a live HTTP daemon (host applications can bridge HTTP requests via `interp.send_event(...)`).
+- **Manual W3C IRP tests (9 tests)**: Assertions marked `manual="true"` in `manifest.xml` require interactive external test harnesses.
+- **ECMAScript datamodel**: Implements a practical pure-MoonBit ECMAScript subset covering SCXML expressions, statements, first-class functions, constructors, `instanceof`, `Math`/`JSON`/`Array`/`Object`/`String` methods, and XML DOM helpers rather than a full ES2024 VM.
 
 ## Development & Verification
 
