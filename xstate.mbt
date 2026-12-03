@@ -197,20 +197,59 @@ pub fn from_xstate_json(j : Json) -> ScxmlDoc raise ScxmlError {
       }
     _ => ()
   }
+  let root_is_parallel = match obj.get("type") {
+    Some(String("parallel")) => true
+    _ => false
+  }
   let states : Array[StateNode] = []
-  match obj.get("states") {
-    Some(Object(st_map)) =>
-      for st_id, st_json in st_map {
-        states.push(parse_xstate_state(b, st_id, st_json, None))
-      }
-    _ => ()
+  if root_is_parallel {
+    let root_id = name.unwrap_or("root_parallel")
+    let doc_order = b.alloc_doc_order()
+    let children : Array[StateNode] = []
+    match obj.get("states") {
+      Some(Object(st_map)) =>
+        for st_id, st_json in st_map {
+          children.push(parse_xstate_state(b, st_id, st_json, Some(root_id)))
+        }
+      _ => ()
+    }
+    states.push({
+      id: root_id,
+      kind: Parallel,
+      doc_order,
+      parent_id: None,
+      initial_attr: [],
+      initial_transition: None,
+      history_default: None,
+      datamodel: [],
+      onentry: [],
+      onexit: [],
+      transitions: [],
+      invokes: [],
+      donedata: None,
+      children,
+      span: Span::zero(),
+    })
+  } else {
+    match obj.get("states") {
+      Some(Object(st_map)) =>
+        for st_id, st_json in st_map {
+          states.push(parse_xstate_state(b, st_id, st_json, None))
+        }
+      _ => ()
+    }
+  }
+  let eff_initial = if root_is_parallel && !states.is_empty() {
+    [states[0].id]
+  } else {
+    initial
   }
   {
     name,
     version: "1.0",
     datamodel_kind: EcmaScriptDatamodel,
     binding: EarlyBinding,
-    initial,
+    initial: eff_initial,
     datamodel,
     scripts: [],
     states,
