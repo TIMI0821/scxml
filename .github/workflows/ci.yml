@@ -31,14 +31,13 @@ jobs:
       - name: Check formatting
         run: moon fmt --check
 
-      - name: Check code & warnings across targets
+      - name: Check code & warnings across all 4 targets
         run: |
-          moon check --target wasm-gc --deny-warn
-          moon check --target wasm --deny-warn
-          moon check --target js --deny-warn
-          moon check --target native --deny-warn
+          for target in wasm-gc wasm js native; do
+            moon check --target "$target" --deny-warn
+          done
 
-      - name: Build and test across all 4 targets (wasm-gc, wasm, js, native)
+      - name: Build release and test across all 4 targets (wasm-gc, wasm, js, native)
         run: |
           for target in wasm-gc wasm js native; do
             echo "=== Testing target: $target ==="
@@ -46,12 +45,22 @@ jobs:
             moon test --target "$target" --deny-warn
           done
 
-      - name: Run quickstart example and CLI demo scenarios
+      - name: Verify bit-for-bit cross-backend determinism (wasm-gc vs js vs native)
         run: |
-          moon run examples/quickstart
-          moon run cmd/main
+          for pkg in examples/quickstart examples/tcp_protocol_verifier examples/snapshot_workflow cmd/main; do
+            echo "=== Cross-backend determinism check: $pkg ==="
+            moon run --target wasm-gc "$pkg" > /tmp/out_wasmgc.txt
+            moon run --target js "$pkg" > /tmp/out_js.txt
+            moon run --target native "$pkg" > /tmp/out_native.txt
+            diff -u /tmp/out_wasmgc.txt /tmp/out_js.txt
+            diff -u /tmp/out_wasmgc.txt /tmp/out_native.txt
+            cat /tmp/out_wasmgc.txt
+          done
 
-      - name: Run Official W3C SCXML 1.0 IRP Conformance Gate (100% Mandatory)
+      - name: Run Official W3C SCXML 1.0 IRP Conformance Gate (178/178 = 100%)
         run: |
           moon build --target js --deny-warn
           python3 scripts/w3c_irp_harness.py --ci-gate --min-mandatory-pct 100.0
+
+      - name: Run release performance benchmarks (wasm-gc)
+        run: moon bench --release --target wasm-gc
