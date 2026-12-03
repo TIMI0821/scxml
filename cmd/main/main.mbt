@@ -52,6 +52,45 @@ fn parse_pos_int64(s : String, fallback : Int64) -> Int64 {
 }
 
 ///|
+fn build_env_resolver(env_vars : Map[String, String]) -> ((String) -> String?)? {
+  match env_vars.get("SCXML_FILES_JSON") {
+    None => None
+    Some(raw) => {
+      let parsed : Result[@json.Json, Error] = Ok(@json.parse(raw)) catch {
+        e => Err(e)
+      }
+      match parsed {
+        Ok(Object(map)) => {
+          let files : Map[String, String] = Map([])
+          for k, v in map {
+            match v {
+              String(content) => files.set(k, content)
+              _ => ()
+            }
+          }
+          Some(fn(uri : String) -> String? {
+            match files.get(uri) {
+              Some(s) => Some(s)
+              None => {
+                let stripped = if uri.has_prefix("file://") {
+                  uri.clamped_view(start=7).to_owned()
+                } else if uri.has_prefix("file:") {
+                  uri.clamped_view(start=5).to_owned()
+                } else {
+                  uri
+                }
+                files.get(stripped)
+              }
+            }
+          })
+        }
+        _ => None
+      }
+    }
+  }
+}
+
+///|
 fn run_env_mode(env_vars : Map[String, String]) -> Unit {
   let src = match env_vars.get("SCXML_SRC") {
     Some(s) => s
@@ -68,6 +107,7 @@ fn run_env_mode(env_vars : Map[String, String]) -> Unit {
     Some(s) => parse_pos_int64(s, 500L).to_int()
     None => 500
   }
+  let resolver = build_env_resolver(env_vars)
   let parsed = Ok(@scxml.parse_scxml(src)) catch { e => Err(e.to_string()) }
   match parsed {
     Err(msg) => {
@@ -82,6 +122,7 @@ fn run_env_mode(env_vars : Map[String, String]) -> Unit {
         doc,
         record_trace=false,
         max_microsteps=max_micro,
+        resolver~,
       )
       interp.start()
       interp.run_delayed_until_done(max_ms~)

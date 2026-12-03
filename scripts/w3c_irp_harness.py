@@ -65,12 +65,7 @@ def classify_scope(manual: bool, scxml_path: Optional[pathlib.Path], specnum: st
         or "basichttp" in specid.lower()
     ):
         return "http_io"
-    # Pure in-memory engine excludes external filesystem/URI fetching (`src="file:..."`, `srcexpr=...`, `<script src=...`)
-    if (
-        "file:" in low
-        or re.search(r"<(?:data|script|invoke)\b[^>]*\bsrc(?:expr)?\s*=", low)
-    ):
-        return "external_io"
+    # `<data src>` and `<invoke src/srcexpr>` are resolved via MoonSCXML's Sans-I/O ResourceResolver!
     return "in_scope"
 
 
@@ -131,6 +126,15 @@ def run_one(case: TestCase) -> TestResult:
     env["SCXML_SRC"] = src
     env["SCXML_MAX_DELAY_MS"] = "30000"
     env["SCXML_MAX_MICROSTEPS"] = "400"
+    # Populate Sans-I/O virtual file map for any referenced `file:...` resources in corpus
+    referenced: dict[str, str] = {}
+    for m in re.finditer(r"file:([A-Za-z0-9_.\-]+)", src):
+        fname = m.group(1)
+        fpath = CORPUS_DIR / fname
+        if fpath.exists():
+            referenced[fname] = fpath.read_text(encoding="utf-8", errors="replace")
+    if referenced:
+        env["SCXML_FILES_JSON"] = json.dumps(referenced)
 
     try:
         proc = subprocess.run(
@@ -247,10 +251,10 @@ def write_report(
         "",
         "## Scope Boundaries (Honest Accounting)",
         "",
-        "MoonSCXML is a pure, deterministic, sandboxed in-memory W3C SCXML 1.0 statechart engine with zero network or filesystem syscalls:",
+        "MoonSCXML is a pure, deterministic, sandboxed Sans-I/O W3C SCXML 1.0 statechart engine (`<data src>` and `<invoke src/srcexpr>` are resolved via a pluggable pure `resolver` callback with zero host syscalls):",
         "- `manual`: W3C assertions marked `manual=\"true\"` in `manifest.xml` requiring interactive human/harness intervention.",
         "- `http_io`: Optional BasicHTTP Event I/O Processor (`#BasicHTTPEventProcessor`) tests requiring a live HTTP server.",
-        "- `external_io`: Tests loading external `file://` URIs via `<data src>`, `<script src>`, or `<invoke src>`.",
+        "- `missing_file`: Manifest entry with no rendered ECMAScript `.scxml` fixture in the official W3C IRP corpus.",
         "",
         "## Remaining In-Scope Failures (if any)",
         "",

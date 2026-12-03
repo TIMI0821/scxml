@@ -15,9 +15,10 @@ pub fn start(
   src : String,
   session_id~ : String = "scxml-session-1",
   record_trace~ : Bool = true,
+  resolver~ : ((String) -> String?)? = None,
 ) -> Interpreter raise ScxmlError {
   let doc = parse_scxml(src)
-  let interp = Interpreter::new(doc, session_id~, record_trace~)
+  let interp = Interpreter::new(doc, session_id~, record_trace~, resolver~)
   interp.start()
   interp
 }

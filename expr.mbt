@@ -1231,6 +1231,24 @@ fn JsEval::parse_relational(self : JsEval) -> DmValue raise ScxmlError {
         }
         left = DBool(found)
       }
+      Ident("instanceof") => {
+        ignore(self.advance())
+        let ctor = match self.advance() {
+          Ident(c) => c
+          _ =>
+            raise ScxmlError::new(
+              ExprError,
+              "expected constructor name after 'instanceof'",
+            )
+        }
+        let ok = match (left, ctor) {
+          (DArray(_), "Array") => true
+          (DObject(_) | DArray(_) | DFunc(_, _), "Object") => true
+          (DFunc(_, _), "Function") => true
+          _ => false
+        }
+        left = DBool(ok)
+      }
       _ => break
     }
   }

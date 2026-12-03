@@ -7,19 +7,19 @@ Generated automatically by `python3 scripts/w3c_irp_harness.py` against the pinn
 | Metric | Result |
 | --- | --- |
 | Total manifest test cases | **200** |
-| In-scope mandatory tests passed | **151 / 151 (100.0%)** |
-| In-scope optional tests passed | **18 / 18** |
-| Total in-scope tests passed | **169 / 169 (100.0%)** |
+| In-scope mandatory tests passed | **157 / 157 (100.0%)** |
+| In-scope optional tests passed | **21 / 21** |
+| Total in-scope tests passed | **178 / 178 (100.0%)** |
 | Appendix D legal-configuration violations | **0** |
-| Out-of-scope (explicitly categorized) | **31** (`manual`: 9, `external_io`: 9, `http_io`: 12, `missing_file`: 1) |
-| Harness wall-clock runtime | 3.10s |
+| Out-of-scope (explicitly categorized) | **22** (`manual`: 9, `external_io`: 0, `http_io`: 12, `missing_file`: 1) |
+| Harness wall-clock runtime | 2.89s |
 
 ## Scope Boundaries (Honest Accounting)
 
-MoonSCXML is a pure, deterministic, sandboxed in-memory W3C SCXML 1.0 statechart engine with zero network or filesystem syscalls:
+MoonSCXML is a pure, deterministic, sandboxed Sans-I/O W3C SCXML 1.0 statechart engine (`<data src>` and `<invoke src/srcexpr>` are resolved via a pluggable pure `resolver` callback with zero host syscalls):
 - `manual`: W3C assertions marked `manual="true"` in `manifest.xml` requiring interactive human/harness intervention.
 - `http_io`: Optional BasicHTTP Event I/O Processor (`#BasicHTTPEventProcessor`) tests requiring a live HTTP server.
-- `external_io`: Tests loading external `file://` URIs via `<data src>`, `<script src>`, or `<invoke src>`.
+- `missing_file`: Manifest entry with no rendered ECMAScript `.scxml` fixture in the official W3C IRP corpus.
 
 ## Remaining In-Scope Failures (if any)
 
@@ -79,11 +79,13 @@ None — 100% of in-scope W3C SCXML 1.0 IRP tests pass!
 | `test525` | 4.6 | mandatory | PASS | 1 |
 | `test158` | 4.9 | mandatory | PASS | 2 |
 | `test159` | 4.9 | mandatory | PASS | 1 |
+| `test276` | 5.3 | mandatory | PASS | 1 |
 | `test277` | 5.3 | mandatory | PASS | 2 |
 | `test279` | 5.3 | mandatory | PASS | 1 |
 | `test280` | 5.3 | mandatory | PASS | 2 |
 | `test550` | 5.3 | mandatory | PASS | 1 |
 | `test551` | 5.3 | mandatory | PASS | 1 |
+| `test552` | 5.3 | mandatory | PASS | 1 |
 | `test286` | 5.4 | mandatory | PASS | 1 |
 | `test287` | 5.4 | mandatory | PASS | 1 |
 | `test487` | 5.4 | mandatory | PASS | 1 |
@@ -143,10 +145,12 @@ None — 100% of in-scope W3C SCXML 1.0 IRP tests pass!
 | `test208` | 6.3 | mandatory | PASS | 1 |
 | `test210` | 6.3 | mandatory | PASS | 1 |
 | `test215` | 6.4 | mandatory | PASS | 1 |
+| `test216` | 6.4 | mandatory | PASS | 1 |
 | `test220` | 6.4 | mandatory | PASS | 1 |
 | `test223` | 6.4 | mandatory | PASS | 2 |
 | `test224` | 6.4 | mandatory | PASS | 2 |
 | `test225` | 6.4 | mandatory | PASS | 2 |
+| `test226` | 6.4 | mandatory | PASS | 1 |
 | `test228` | 6.4 | mandatory | PASS | 2 |
 | `test229` | 6.4 | mandatory | PASS | 2 |
 | `test232` | 6.4 | mandatory | PASS | 3 |
@@ -155,8 +159,10 @@ None — 100% of in-scope W3C SCXML 1.0 IRP tests pass!
 | `test235` | 6.4 | mandatory | PASS | 1 |
 | `test236` | 6.4 | mandatory | PASS | 3 |
 | `test237` | 6.4 | mandatory | PASS | 2 |
+| `test239` | 6.4 | mandatory | PASS | 2 |
 | `test240` | 6.4 | mandatory | PASS | 2 |
 | `test241` | 6.4 | mandatory | PASS | 2 |
+| `test242` | 6.4 | mandatory | PASS | 2 |
 | `test243` | 6.4 | mandatory | PASS | 1 |
 | `test244` | 6.4 | mandatory | PASS | 1 |
 | `test245` | 6.4 | mandatory | PASS | 1 |
@@ -174,6 +180,9 @@ None — 100% of in-scope W3C SCXML 1.0 IRP tests pass!
 | `test452` | B.2 | optional | PASS | 1 |
 | `test453` | B.2 | optional | PASS | 1 |
 | `test456` | B.2 | optional | PASS | 1 |
+| `test446` | B.2 | optional | PASS | 2 |
+| `test557` | B.2 | optional | PASS | 2 |
+| `test558` | B.2 | optional | PASS | 2 |
 | `test560` | B.2 | optional | PASS | 1 |
 | `test578` | B.2 | optional | PASS | 1 |
 | `test561` | B.2 | optional | PASS | 1 |

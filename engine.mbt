@@ -143,16 +143,20 @@ pub struct Interpreter {
   priv mut error_counter : Int32
   priv mut exited_final : Bool
   priv parent_outbox : Array[Event]
+  priv resolver : ((String) -> String?)?
 }
 
 ///|
 /// Create a new SCXML 1.0 interpreter from a parsed `ScxmlDoc`.
 /// Call `.start()` to enter initial states and execute the initial macrostep.
+/// Optionally provide a pure Sans-I/O `resolver` callback to resolve `<data src>`
+/// and `<invoke src/srcexpr>` URIs without coupling the engine to host I/O.
 pub fn Interpreter::new(
   doc : ScxmlDoc,
   session_id~ : String = "scxml-session-1",
   record_trace~ : Bool = true,
   max_microsteps~ : Int32 = 2000,
+  resolver~ : ((String) -> String?)? = None,
 ) -> Interpreter {
   let state_map : Map[String, StateNode] = Map([])
   for s in doc.all_states() {
@@ -184,6 +188,7 @@ pub fn Interpreter::new(
     error_counter: 0,
     exited_final: false,
     parent_outbox: [],
+    resolver,
   }
 }
 
@@ -234,6 +239,7 @@ pub fn Interpreter::clone_state(self : Interpreter) -> Interpreter {
     error_counter: self.error_counter,
     exited_final: self.exited_final,
     parent_outbox: [],
+    resolver: self.resolver,
   }
 }
 
@@ -412,6 +418,42 @@ fn Interpreter::init_datamodel_on_start(self : Interpreter) -> Unit {
 }
 
 ///|
+fn Interpreter::resolve_resource(self : Interpreter, uri : String) -> String? {
+  match self.resolver {
+    Some(f) => f(uri)
+    None => None
+  }
+}
+
+///|
+fn Interpreter::eval_external_data_text(
+  _self : Interpreter,
+  raw : String,
+) -> DmValue {
+  let trimmed = raw.trim().to_owned()
+  // 1. Try JSON literal first (W3C SCXML 1.0 §B.2.8)
+  let jres : Result[Json, Error] = Ok(@json.parse(trimmed)) catch {
+    er => Err(er)
+  }
+  match jres {
+    Ok(j) => return DmValue::from_json(j)
+    Err(_) => ()
+  }
+  // 2. Try XML document -> DOM value (W3C SCXML 1.0 §B.2.8)
+  if trimmed.has_prefix("<") {
+    let xres : Result[XmlElement, ScxmlError] = Ok(parse_xml(raw)) catch {
+      er => Err(er)
+    }
+    match xres {
+      Ok(el) => return xml_element_to_dom_value(el)
+      Err(_) => ()
+    }
+  }
+  // 3. Fallback: space-normalized string
+  DString(normalize_scxml_space(raw))
+}
+
+///|
 fn Interpreter::init_data_decls(
   self : Interpreter,
   decls : Array[DataDecl],
@@ -444,7 +486,23 @@ fn Interpreter::init_data_decls(
             let v = self.eval_content_spec(c)
             self.env.declare_var(d.id, v)
           }
-          None => ()
+          None =>
+            match d.src {
+              Some(uri) =>
+                match self.resolve_resource(uri) {
+                  Some(raw) => {
+                    let v = self.eval_external_data_text(raw)
+                    self.env.declare_var(d.id, v)
+                  }
+                  None => {
+                    self.env.declare_var(d.id, DUndefined)
+                    self.raise_execution_error(
+                      "unable to resolve <data src='\{uri}'>",
+                    )
+                  }
+                }
+              None => ()
+            }
         }
     }
   }
@@ -696,11 +754,13 @@ fn Interpreter::launch_invoke(
     }
     None => inv.invoke_type
   }
-  if eff_type != "scxml" && eff_type != "http://www.w3.org/TR/scxml/" {
+  if eff_type != "scxml" &&
+    eff_type != "http://www.w3.org/TR/scxml/" &&
+    eff_type != "http://www.w3.org/TR/scxml" {
     self.raise_execution_error("unsupported invoke type '\{eff_type}'")
     return
   }
-  // Extract inline SCXML child document from <content>
+  // Extract inline SCXML child document from <content> OR Sans-I/O `src`/`srcexpr`
   let child_doc_res : Result[ScxmlDoc, ScxmlError] = match inv.content {
     Some(XmlContent(el)) => Ok(parse_scxml_element(el)) catch { e => Err(e) }
     Some(TextContent(s)) => Ok(parse_scxml(s)) catch { e => Err(e) }
@@ -724,13 +784,44 @@ fn Interpreter::launch_invoke(
         Err(er) => Err(er)
       }
     }
-    None =>
-      Err(
-        ScxmlError::new(
-          RuntimeError,
-          "invoke requires inline <content> SCXML document",
-        ),
-      )
+    None => {
+      let uri_res : Result[String, ScxmlError] = match inv.src {
+        Some(u) => Ok(u)
+        None =>
+          match inv.srcexpr {
+            Some(se) => {
+              let r : Result[DmValue, ScxmlError] = Ok(self.eval_dm_expr(se)) catch {
+                er => Err(er)
+              }
+              match r {
+                Ok(v) => Ok(v.to_js_string())
+                Err(er) => Err(er)
+              }
+            }
+            None =>
+              Err(
+                ScxmlError::new(
+                  RuntimeError,
+                  "invoke requires <content>, src, or srcexpr",
+                ),
+              )
+          }
+      }
+      match uri_res {
+        Err(er) => Err(er)
+        Ok(uri) =>
+          match self.resolve_resource(uri) {
+            Some(raw_xml) => Ok(parse_scxml(raw_xml)) catch { er => Err(er) }
+            None =>
+              Err(
+                ScxmlError::new(
+                  RuntimeError,
+                  "unable to resolve <invoke src='\{uri}'>",
+                ),
+              )
+          }
+      }
+    }
   }
   match child_doc_res {
     Err(e) => {
@@ -767,6 +858,7 @@ fn Interpreter::launch_invoke(
         session_id=inv_id,
         record_trace=false,
         max_microsteps=self.max_microsteps,
+        resolver=self.resolver,
       )
       child.now_ms = self.now_ms
       self.invoked_children.set(inv_id, child)
