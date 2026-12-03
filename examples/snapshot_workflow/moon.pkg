@@ -1,0 +1,5 @@
+import {
+  "TIMI0821/scxml",
+}
+
+pkgtype(kind: "executable")
