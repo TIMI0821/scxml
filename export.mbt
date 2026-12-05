@@ -620,6 +620,51 @@ fn write_donedata_xml(
 }
 
 ///|
+/// Emit one `<onentry>`/`<onexit>` element per `Block(...)` so W3C §3.8/§3.9
+/// sibling block error isolation survives `to_scxml_xml` round-trips.
+fn write_exec_blocks_xml(
+  tag : String,
+  acts : Array[Executable],
+  buf : StringBuilder,
+  depth : Int32,
+) -> Unit {
+  if acts.is_empty() {
+    return
+  }
+  let mut pending_open = false
+  for act in acts {
+    match act {
+      Block(body~) => {
+        if pending_open {
+          write_indent_xml(buf, depth)
+          buf.write_string("</\{tag}>\n")
+          pending_open = false
+        }
+        write_indent_xml(buf, depth)
+        buf.write_string("<\{tag}>\n")
+        for step in body {
+          write_executable_xml(step, buf, depth + 1)
+        }
+        write_indent_xml(buf, depth)
+        buf.write_string("</\{tag}>\n")
+      }
+      other => {
+        if !pending_open {
+          write_indent_xml(buf, depth)
+          buf.write_string("<\{tag}>\n")
+          pending_open = true
+        }
+        write_executable_xml(other, buf, depth + 1)
+      }
+    }
+  }
+  if pending_open {
+    write_indent_xml(buf, depth)
+    buf.write_string("</\{tag}>\n")
+  }
+}
+
+///|
 fn write_state_xml(st : StateNode, buf : StringBuilder, depth : Int32) -> Unit {
   let tag = match st.kind {
     Parallel => "parallel"
@@ -670,24 +715,8 @@ fn write_state_xml(st : StateNode, buf : StringBuilder, depth : Int32) -> Unit {
     }
     None => ()
   }
-  if !st.onentry.is_empty() {
-    write_indent_xml(buf, depth + 1)
-    buf.write_string("<onentry>\n")
-    for act in st.onentry {
-      write_executable_xml(act, buf, depth + 2)
-    }
-    write_indent_xml(buf, depth + 1)
-    buf.write_string("</onentry>\n")
-  }
-  if !st.onexit.is_empty() {
-    write_indent_xml(buf, depth + 1)
-    buf.write_string("<onexit>\n")
-    for act in st.onexit {
-      write_executable_xml(act, buf, depth + 2)
-    }
-    write_indent_xml(buf, depth + 1)
-    buf.write_string("</onexit>\n")
-  }
+  write_exec_blocks_xml("onentry", st.onentry, buf, depth + 1)
+  write_exec_blocks_xml("onexit", st.onexit, buf, depth + 1)
   match st.history_default {
     Some(tr) => write_transition_xml(tr, buf, depth + 1)
     None => ()

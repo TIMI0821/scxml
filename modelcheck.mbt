@@ -1,7 +1,7 @@
 ///|
 /// Bounded State-Space Model Checker & Formal W3C Appendix D Configuration Invariant Verifier.
 ///
-/// Performs exhaustive BFS state-space exploration over `(configuration, datamodel, history)`
+/// Performs exhaustive BFS state-space exploration over `(configuration, datamodel, history, pending timers, active invoked children)`
 /// to automatically discover:
 /// 1. Shortest event traces to reach any target state (`find_shortest_path`)
 /// 2. Unreachable states (`unreachable_states`)
@@ -284,7 +284,7 @@ fn expand_transitions(
     next.send(ev_name)
     out.push((ev_name, next))
   }
-  match cur.earliest_timer_ms(cur.now_ms + 86400000L) {
+  match cur.earliest_timer_ms(9223372036854775807L) {
     Some(min_fire) => {
       let delta = if min_fire > cur.now_ms { min_fire - cur.now_ms } else { 1L }
       let next = cur.clone_state()

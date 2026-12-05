@@ -133,6 +133,8 @@ pub(all) enum DmValue {
   DArray(Array[DmValue])
   DObject(Map[String, DmValue])
   DFunc(Array[String], String)
+  DClosure(Array[String], String, Map[String, DmValue])
+  DRegExp(String, String)
 }
 pub fn DmValue::clone_val(Self) -> Self
 pub fn DmValue::from_json(@json.Json) -> Self

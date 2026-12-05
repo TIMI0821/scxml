@@ -500,6 +500,10 @@ fn Interpreter::init_data_decls(
   self : Interpreter,
   decls : Array[DataDecl],
 ) -> Unit {
+  // W3C SCXML 1.0 §B.1: Null Data Model ignores <datamodel>/<data> declarations
+  if self.doc.datamodel_kind == NullDatamodel {
+    return
+  }
   for d in decls {
     if is_system_var(d.id) {
       self.raise_execution_error("cannot declare system variable '\{d.id}'")
@@ -1855,6 +1859,10 @@ fn Interpreter::eval_condition(self : Interpreter, cond : String?) -> Bool {
 
 ///|
 fn Interpreter::run_script(self : Interpreter, code : String) -> Unit {
+  // W3C SCXML 1.0 §B.1: Null Data Model does not execute <script>
+  if self.doc.datamodel_kind == NullDatamodel {
+    return
+  }
   let res : Result[Unit, ScxmlError] = Ok(
     exec_script(code, self.env, fn(id) { self.is_in(id) }),
   ) catch {
@@ -1872,6 +1880,11 @@ fn Interpreter::do_assign_location(
   location : String,
   val : DmValue,
 ) -> Unit {
+  // W3C SCXML 1.0 §B.1: Null Data Model does not support <assign>
+  if self.doc.datamodel_kind == NullDatamodel {
+    self.raise_execution_error("Null data model does not support <assign>")
+    return
+  }
   let res : Result[Unit, ScxmlError] = Ok(
     assign_location(location, val, self.env, fn(id) { self.is_in(id) }),
   ) catch {

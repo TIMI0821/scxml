@@ -31,6 +31,149 @@ fn snap_int_arr(items : Array[Int32]) -> Json {
 }
 
 ///|
+/// Lossless snapshot JSON encoder for `DmValue` preserving `DUndefined`,
+/// `DFunc`, `DClosure` (with captured lexical scope), and `DRegExp` even when
+/// nested inside arrays or objects.
+fn dm_to_snap_json(v : DmValue) -> Json {
+  match v {
+    DUndefined => {
+      let m : Map[String, Json] = Map([])
+      m.set("__scxml_type__", Json::string("undefined"))
+      Json::object(m)
+    }
+    DNull => Json::null()
+    DBool(b) => Json::boolean(b)
+    DNumber(_) => v.to_json()
+    DString(s) => Json::string(s)
+    DArray(items) => {
+      let out : Array[Json] = []
+      for it in items {
+        out.push(dm_to_snap_json(it))
+      }
+      Json::array(out)
+    }
+    DObject(map) => {
+      let obj : Map[String, Json] = Map([])
+      for k, val in map {
+        obj.set(k, dm_to_snap_json(val))
+      }
+      Json::object(obj)
+    }
+    DFunc(params, body_src) => {
+      let m : Map[String, Json] = Map([])
+      m.set("__scxml_type__", Json::string("func"))
+      m.set("params", snap_str_arr(params))
+      m.set("body", Json::string(body_src))
+      Json::object(m)
+    }
+    DClosure(params, body_src, captured) => {
+      let m : Map[String, Json] = Map([])
+      m.set("__scxml_type__", Json::string("closure"))
+      m.set("params", snap_str_arr(params))
+      m.set("body", Json::string(body_src))
+      let cap_obj : Map[String, Json] = Map([])
+      for k, val in captured {
+        cap_obj.set(k, dm_to_snap_json(val))
+      }
+      m.set("captured", Json::object(cap_obj))
+      Json::object(m)
+    }
+    DRegExp(pat, flags) => {
+      let m : Map[String, Json] = Map([])
+      m.set("__scxml_type__", Json::string("regexp"))
+      m.set("pattern", Json::string(pat))
+      m.set("flags", Json::string(flags))
+      Json::object(m)
+    }
+  }
+}
+
+///|
+/// Lossless snapshot JSON decoder matching `dm_to_snap_json`.
+fn dm_from_snap_json(j : Json) -> DmValue {
+  match j {
+    Null => DNull
+    True => DBool(true)
+    False => DBool(false)
+    Number(d, ..) => DNumber(d)
+    String(s) => DString(s)
+    Array(items) => {
+      let out : Array[DmValue] = []
+      for it in items {
+        out.push(dm_from_snap_json(it))
+      }
+      DArray(out)
+    }
+    Object(map) =>
+      match map.get("__scxml_type__") {
+        Some(String("undefined")) => DUndefined
+        Some(String("func")) => {
+          let params : Array[String] = []
+          match map.get("params") {
+            Some(Array(arr)) =>
+              for it in arr {
+                match it {
+                  String(s) => params.push(s)
+                  _ => ()
+                }
+              }
+            _ => ()
+          }
+          let body = match map.get("body") {
+            Some(String(s)) => s
+            _ => ""
+          }
+          DFunc(params, body)
+        }
+        Some(String("closure")) => {
+          let params : Array[String] = []
+          match map.get("params") {
+            Some(Array(arr)) =>
+              for it in arr {
+                match it {
+                  String(s) => params.push(s)
+                  _ => ()
+                }
+              }
+            _ => ()
+          }
+          let body = match map.get("body") {
+            Some(String(s)) => s
+            _ => ""
+          }
+          let cap : Map[String, DmValue] = Map([])
+          match map.get("captured") {
+            Some(Object(cmap)) =>
+              for k, v in cmap {
+                cap.set(k, dm_from_snap_json(v))
+              }
+            _ => ()
+          }
+          DClosure(params, body, cap)
+        }
+        Some(String("regexp")) => {
+          let pat = match map.get("pattern") {
+            Some(String(s)) => s
+            _ => ""
+          }
+          let flags = match map.get("flags") {
+            Some(String(s)) => s
+            _ => ""
+          }
+          DRegExp(pat, flags)
+        }
+        _ => {
+          let out : Map[String, DmValue] = Map([])
+          for k, v in map {
+            out.set(k, dm_from_snap_json(v))
+          }
+          DObject(out)
+        }
+      }
+  }
+}
+
+///|
 fn event_to_snap_json(ev : Event) -> Json {
   let m : Map[String, Json] = Map([])
   m.set("name", Json::string(ev.name))
@@ -52,7 +195,7 @@ fn event_to_snap_json(ev : Event) -> Json {
     None => ()
   }
   if !(ev.data is DUndefined) {
-    m.set("data", ev.data.to_json())
+    m.set("data", dm_to_snap_json(ev.data))
   }
   Json::object(m)
 }
@@ -87,7 +230,7 @@ fn event_from_snap_json(j : Json) -> Event raise ScxmlError {
         _ => None
       }
       let data = match m.get("data") {
-        Some(dj) => DmValue::from_json(dj)
+        Some(dj) => dm_from_snap_json(dj)
         None => DUndefined
       }
       { name, event_type, sendid, origin, origintype, invokeid, data, }
@@ -158,19 +301,24 @@ pub fn Interpreter::export_snapshot(self : Interpreter) -> Json {
   init_ids.sort()
   root.set("initialized_states", snap_str_arr(init_ids))
 
-  // Datamodel variables (preserve declared undefined variables explicitly)
+  // Datamodel variables (preserve declared undefined, functions, closures, and RegExp losslessly)
   let vars_obj : Map[String, Json] = Map([])
   let undef_vars : Array[String] = []
   for k, v in self.env.vars {
     if v is DUndefined {
       undef_vars.push(k)
     } else {
-      vars_obj.set(k, v.to_json())
+      vars_obj.set(k, dm_to_snap_json(v))
     }
   }
   undef_vars.sort()
   root.set("vars", Json::object(vars_obj))
   root.set("undefined_vars", snap_str_arr(undef_vars))
+  match self.env.system_vars.get("_event") {
+    Some(ev_val) if !(ev_val is DUndefined) =>
+      root.set("system_event", dm_to_snap_json(ev_val))
+    _ => ()
+  }
 
   // Queues (normally empty at quiescent macrostep boundary, preserved for full fidelity)
   if !self.internal_queue.is_empty() {
@@ -393,9 +541,13 @@ pub fn Interpreter::restore_snapshot(
   match root.get("vars") {
     Some(Object(vmap)) =>
       for k, vj in vmap {
-        interp.env.declare_var(k, DmValue::from_json(vj))
+        interp.env.declare_var(k, dm_from_snap_json(vj))
       }
     _ => ()
+  }
+  match root.get("system_event") {
+    Some(evj) => interp.env.set_system("_event", dm_from_snap_json(evj))
+    None => ()
   }
 
   // Restore event queues if present
