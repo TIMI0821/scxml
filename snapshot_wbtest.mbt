@@ -99,3 +99,88 @@ test "snapshot: rejects corrupted illegal parallel configuration and unknown sta
   }
   assert_true(r3 is Err(_))
 }
+
+///|
+test "snapshot: lossless mid-flight active <invoke> sub-machine + child timer + finalize restore" {
+  let xml =
+    #|<scxml version="1.0" datamodel="ecmascript" initial="processing">
+    #|  <datamodel>
+    #|    <data id="final_receipt" expr="''"/>
+    #|    <data id="child_ticks" expr="0"/>
+    #|  </datamodel>
+    #|  <state id="processing">
+    #|    <invoke type="scxml" id="pay_worker" autoforward="true">
+    #|      <content>
+    #|        <scxml version="1.0" datamodel="ecmascript" initial="await_auth">
+    #|          <datamodel><data id="attempts" expr="0"/></datamodel>
+    #|          <state id="await_auth">
+    #|            <transition event="auth.step" target="settling">
+    #|              <assign location="attempts" expr="attempts + 1"/>
+    #|              <send id="settle_timer" event="settled" delay="500ms"/>
+    #|            </transition>
+    #|          </state>
+    #|          <state id="settling">
+    #|            <transition event="settled" target="done_pay"/>
+    #|          </state>
+    #|          <final id="done_pay">
+    #|            <donedata><param name="code" expr="'OK-' + attempts"/></donedata>
+    #|          </final>
+    #|        </scxml>
+    #|      </content>
+    #|      <finalize>
+    #|        <assign location="final_receipt" expr="_event.data.code"/>
+    #|      </finalize>
+    #|    </invoke>
+    #|    <transition event="done.invoke.pay_worker" target="completed"/>
+    #|  </state>
+    #|  <final id="completed"/>
+    #|</scxml>
+  let doc = parse_scxml(xml)
+  let orig = Interpreter::new(doc, session_id="order-live-1")
+  orig.start()
+  assert_eq(orig.active_invoke_ids(), ["pay_worker"])
+
+  // Advance child into `settling` with pending 500ms child timer, advance 200ms
+  orig.send("auth.step")
+  orig.advance_time(200L)
+  assert_true(orig.is_in("processing"))
+  assert_eq(orig.active_invoke_ids(), ["pay_worker"])
+
+  // Export v2 snapshot while child sub-machine is LIVE mid-flight!
+  let snap_str = orig.export_snapshot_string()
+  assert_true(snap_str.contains("\"version\": 2"))
+  assert_true(snap_str.contains("pay_worker"))
+  assert_true(snap_str.contains("settle_timer"))
+
+  // Restore onto brand-new Interpreter instance
+  let restored = Interpreter::restore_snapshot_string(doc, snap_str)
+  assert_eq(restored.active_invoke_ids(), ["pay_worker"])
+
+  // Advance remaining 350ms on BOTH: child timer fires -> child hits <final> ->
+  // <donedata> sent -> parent <finalize> runs -> parent transitions to `completed`!
+  orig.advance_time(350L)
+  restored.advance_time(350L)
+
+  assert_true(orig.is_final())
+  assert_true(restored.is_final())
+  assert_eq(restored.active_states(), orig.active_states())
+  assert_eq(restored.get_var("final_receipt"), Some(DString("OK-1")))
+  assert_eq(restored.get_var("final_receipt"), orig.get_var("final_receipt"))
+}
+
+///|
+test "snapshot: rejects invoked child attached to inactive owner state" {
+  let xml =
+    #|<scxml version="1.0" initial="idle">
+    #|  <state id="idle"/>
+    #|  <state id="busy">
+    #|    <invoke type="scxml" id="sub"><content><scxml version="1.0"><state id="x"/></scxml></content></invoke>
+    #|  </state>
+    #|</scxml>
+  let doc = parse_scxml(xml)
+  let bad = "{\"version\":2,\"configuration\":[\"idle\"],\"invoked_children\":[{\"invoke_id\":\"sub\",\"owner_state\":\"busy\",\"spec_index\":0,\"child_xml\":\"<scxml version='1.0'><state id='x'/></scxml>\",\"child_snapshot\":{\"version\":2,\"configuration\":[\"x\"]}}]}"
+  let res = Ok(Interpreter::restore_snapshot_string(doc, bad)) catch {
+    e => Err(e)
+  }
+  assert_true(res is Err(_))
+}

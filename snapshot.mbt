@@ -1,11 +1,16 @@
 ///|
-/// Production JSON Snapshot Persistence, Crash-Recovery Restoration, and
-/// Structured Microstep Trace Export for MoonSCXML (`TIMI0821/scxml`).
+/// Production JSON Snapshot Persistence, Lossless Active Sub-Machine Crash-Recovery
+/// Restoration, and Structured Microstep Trace Export for MoonSCXML (`TIMI0821/scxml`).
 ///
-/// Enables persisting any running hierarchical/parallel/history/timer SCXML
-/// interpreter to JSON (DB, KV store, localStorage, checkpoint log) and
-/// deterministically restoring it in another process or WebAssembly isolate
-/// with full W3C Appendix D legal-configuration verification.
+/// Snapshot schema v2 (backwards-compatible with v1) recursively persists:
+/// - Active configuration, shallow/deep history memory, late-binding markers
+/// - Datamodel variables (including explicit undefined declarations) & system `_event`
+/// - Pending virtual-clock `<send delay="...">` timers and queues
+/// - All active `<invoke type="scxml">` child sub-machines (recursive child XML,
+///   owning state, invoke spec index, and recursive child snapshots)
+///
+/// Restoring validates schema version, state existence, parent-child ownership,
+/// and all 4 W3C Appendix D legal-configuration invariants on parent and children.
 
 ///|
 fn snap_str_arr(items : Array[String]) -> Json {
@@ -59,10 +64,7 @@ fn event_from_snap_json(j : Json) -> Event raise ScxmlError {
       let name = match m.get("name") {
         Some(String(s)) => s
         _ =>
-          raise ScxmlError::new(
-            RuntimeError,
-            "snapshot delayed event missing 'name'",
-          )
+          raise ScxmlError::new(RuntimeError, "snapshot event missing 'name'")
       }
       let event_type = match m.get("event_type") {
         Some(String(s)) => s
@@ -95,14 +97,36 @@ fn event_from_snap_json(j : Json) -> Event raise ScxmlError {
 }
 
 ///|
+fn event_array_to_snap_json(events : Array[Event]) -> Json {
+  let out : Array[Json] = []
+  for ev in events {
+    out.push(event_to_snap_json(ev))
+  }
+  Json::array(out)
+}
+
+///|
+fn restore_event_array(j : Json?, dst : Array[Event]) -> Unit raise ScxmlError {
+  match j {
+    Some(Array(items)) =>
+      for it in items {
+        dst.push(event_from_snap_json(it))
+      }
+    _ => ()
+  }
+}
+
+///|
 /// Serialize the complete live state of an `Interpreter` (configuration,
 /// shallow/deep history memory, datamodel variables, pending virtual-clock
-/// timers, clock timestamp, and running status) to a versioned JSON value.
+/// timers, queues, and recursively all active invoked child sub-machines)
+/// to a versioned JSON value (schema v2).
 pub fn Interpreter::export_snapshot(self : Interpreter) -> Json {
   let root : Map[String, Json] = Map([])
-  root.set("version", Json::number(1.0, repr="1"))
+  root.set("version", Json::number(2.0, repr="2"))
   root.set("session_id", Json::string(self.session_id))
   root.set("running", Json::boolean(self.running))
+  root.set("exited_final", Json::boolean(self.exited_final))
   root.set(
     "now_ms",
     Json::number(self.now_ms.to_double(), repr="\{self.now_ms}"),
@@ -131,6 +155,7 @@ pub fn Interpreter::export_snapshot(self : Interpreter) -> Json {
       init_ids.push(sid)
     }
   }
+  init_ids.sort()
   root.set("initialized_states", snap_str_arr(init_ids))
 
   // Datamodel variables (preserve declared undefined variables explicitly)
@@ -143,8 +168,20 @@ pub fn Interpreter::export_snapshot(self : Interpreter) -> Json {
       vars_obj.set(k, v.to_json())
     }
   }
+  undef_vars.sort()
   root.set("vars", Json::object(vars_obj))
   root.set("undefined_vars", snap_str_arr(undef_vars))
+
+  // Queues (normally empty at quiescent macrostep boundary, preserved for full fidelity)
+  if !self.internal_queue.is_empty() {
+    root.set("internal_queue", event_array_to_snap_json(self.internal_queue))
+  }
+  if !self.external_queue.is_empty() {
+    root.set("external_queue", event_array_to_snap_json(self.external_queue))
+  }
+  if !self.parent_outbox.is_empty() {
+    root.set("parent_outbox", event_array_to_snap_json(self.parent_outbox))
+  }
 
   // Pending delayed sends (virtual clock timers)
   let timers : Array[Json] = []
@@ -163,6 +200,31 @@ pub fn Interpreter::export_snapshot(self : Interpreter) -> Json {
     timers.push(Json::object(tm))
   }
   root.set("delayed_sends", Json::array(timers))
+
+  // Active invoked child sub-machines (recursive lossless persistence)
+  let inv_ids = self.active_invoke_ids()
+  let children_arr : Array[Json] = []
+  for inv_id in inv_ids {
+    match self.invoked_children.get(inv_id) {
+      Some(child) => {
+        let cm : Map[String, Json] = Map([])
+        cm.set("invoke_id", Json::string(inv_id))
+        let owner = self.invoke_owners.get(inv_id).unwrap_or("")
+        cm.set("owner_state", Json::string(owner))
+        let spec_idx = self.invoke_spec_indices.get(inv_id).unwrap_or(0)
+        cm.set(
+          "spec_index",
+          Json::number(spec_idx.to_double(), repr="\{spec_idx}"),
+        )
+        cm.set("child_xml", Json::string(to_scxml_xml(child.doc)))
+        cm.set("child_snapshot", child.export_snapshot())
+        children_arr.push(Json::object(cm))
+      }
+      None => ()
+    }
+  }
+  root.set("invoked_children", Json::array(children_arr))
+
   Json::object(root)
 }
 
@@ -180,10 +242,12 @@ pub fn Interpreter::export_snapshot_string(
 }
 
 ///|
-/// Restore an `Interpreter` from a previously exported JSON snapshot.
+/// Restore an `Interpreter` from a previously exported JSON snapshot (v1 or v2).
 /// Validates snapshot schema version, verifies every restored state ID exists
-/// in `doc`, and verifies W3C Appendix D legal-configuration invariants before
-/// returning the live resumable interpreter.
+/// in `doc`, verifies W3C Appendix D legal-configuration invariants, and
+/// recursively restores all active `<invoke>` child sub-machines with their
+/// owning states, invoke specs (`<finalize>`, `autoforward`), datamodels,
+/// history memory, and pending virtual-clock timers.
 pub fn Interpreter::restore_snapshot(
   doc : ScxmlDoc,
   snapshot : Json,
@@ -203,10 +267,10 @@ pub fn Interpreter::restore_snapshot(
     Some(Number(v, ..)) => v.to_int()
     _ => raise ScxmlError::new(RuntimeError, "SCXML snapshot missing 'version'")
   }
-  if version != 1 {
+  if version != 1 && version != 2 {
     raise ScxmlError::new(
       RuntimeError,
-      "unsupported SCXML snapshot version \{version} (expected 1)",
+      "unsupported SCXML snapshot version \{version} (expected 1 or 2)",
     )
   }
   let session_id = match root.get("session_id") {
@@ -226,6 +290,10 @@ pub fn Interpreter::restore_snapshot(
     Some(True) => true
     Some(False) => false
     _ => true
+  }
+  interp.exited_final = match root.get("exited_final") {
+    Some(True) => true
+    _ => !interp.running
   }
   interp.now_ms = match root.get("now_ms") {
     Some(Number(n, ..)) => n.to_int64()
@@ -330,6 +398,11 @@ pub fn Interpreter::restore_snapshot(
     _ => ()
   }
 
+  // Restore event queues if present
+  restore_event_array(root.get("internal_queue"), interp.internal_queue)
+  restore_event_array(root.get("external_queue"), interp.external_queue)
+  restore_event_array(root.get("parent_outbox"), interp.parent_outbox)
+
   // Restore pending virtual-clock delayed sends
   match root.get("delayed_sends") {
     Some(Array(timers)) =>
@@ -363,6 +436,87 @@ pub fn Interpreter::restore_snapshot(
       }
     _ => ()
   }
+
+  // Recursively restore active invoked child sub-machines (v2)
+  match root.get("invoked_children") {
+    Some(Array(children_arr)) =>
+      for cj in children_arr {
+        match cj {
+          Object(cm) => {
+            let inv_id = match cm.get("invoke_id") {
+              Some(String(s)) => s
+              _ =>
+                raise ScxmlError::new(
+                  RuntimeError,
+                  "snapshot invoked child missing 'invoke_id'",
+                )
+            }
+            let owner_state = match cm.get("owner_state") {
+              Some(String(s)) => s
+              _ =>
+                raise ScxmlError::new(
+                  RuntimeError,
+                  "snapshot invoked child '\{inv_id}' missing 'owner_state'",
+                )
+            }
+            if !interp.configuration.contains(owner_state) {
+              raise ScxmlError::new(
+                RuntimeError,
+                "snapshot invoked child '\{inv_id}' references inactive owner state '\{owner_state}'",
+              )
+            }
+            let spec_idx = match cm.get("spec_index") {
+              Some(Number(n, ..)) => n.to_int()
+              _ => 0
+            }
+            let spec = match interp.state_map.get(owner_state) {
+              Some(st) if spec_idx >= 0 && spec_idx < st.invokes.length() =>
+                st.invokes[spec_idx]
+              _ =>
+                raise ScxmlError::new(
+                  RuntimeError,
+                  "snapshot invoked child '\{inv_id}' has invalid spec_index \{spec_idx} for state '\{owner_state}'",
+                )
+            }
+            let child_xml = match cm.get("child_xml") {
+              Some(String(s)) => s
+              _ =>
+                raise ScxmlError::new(
+                  RuntimeError,
+                  "snapshot invoked child '\{inv_id}' missing 'child_xml'",
+                )
+            }
+            let child_snap = match cm.get("child_snapshot") {
+              Some(s) => s
+              None =>
+                raise ScxmlError::new(
+                  RuntimeError,
+                  "snapshot invoked child '\{inv_id}' missing 'child_snapshot'",
+                )
+            }
+            let child_doc = parse_scxml(child_xml)
+            let child = Interpreter::restore_snapshot(
+              child_doc,
+              child_snap,
+              record_trace=false,
+              max_microsteps~,
+              resolver~,
+            )
+            interp.invoked_children.set(inv_id, child)
+            interp.invoke_owners.set(inv_id, owner_state)
+            interp.invoke_specs.set(inv_id, spec)
+            interp.invoke_spec_indices.set(inv_id, spec_idx)
+          }
+          _ =>
+            raise ScxmlError::new(
+              RuntimeError,
+              "snapshot invoked_children entry must be an object",
+            )
+        }
+      }
+    _ => ()
+  }
+
   interp
 }
 

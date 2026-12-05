@@ -131,6 +131,7 @@ pub struct Interpreter {
   priv invoked_children : Map[String, Interpreter]
   priv invoke_owners : Map[String, String] // invoke_id -> owning state_id
   priv invoke_specs : Map[String, InvokeSpec]
+  priv invoke_spec_indices : Map[String, Int32] // invoke_id -> index in owner_state.invokes
   env : DataEnv
   logs : Array[LogEntry]
   trace : Array[TraceStep]
@@ -176,6 +177,7 @@ pub fn Interpreter::new(
     invoked_children: Map([]),
     invoke_owners: Map([]),
     invoke_specs: Map([]),
+    invoke_spec_indices: Map([]),
     env: DataEnv::new(),
     logs: [],
     trace: [],
@@ -209,9 +211,37 @@ pub fn Interpreter::clone_state(self : Interpreter) -> Interpreter {
     ds.push({
       id: item.id,
       fire_at_ms: item.fire_at_ms,
-      event: item.event,
+      event: { ..item.event, data: item.event.data.clone_val(), },
       target: item.target,
     })
+  }
+  let cloned_children : Map[String, Interpreter] = Map([])
+  for k, ch in self.invoked_children {
+    cloned_children.set(k, ch.clone_state())
+  }
+  let cloned_owners : Map[String, String] = Map([])
+  for k, v in self.invoke_owners {
+    cloned_owners.set(k, v)
+  }
+  let cloned_specs : Map[String, InvokeSpec] = Map([])
+  for k, v in self.invoke_specs {
+    cloned_specs.set(k, v)
+  }
+  let cloned_indices : Map[String, Int32] = Map([])
+  for k, v in self.invoke_spec_indices {
+    cloned_indices.set(k, v)
+  }
+  let cloned_int_q : Array[Event] = []
+  for ev in self.internal_queue {
+    cloned_int_q.push({ ..ev, data: ev.data.clone_val(), })
+  }
+  let cloned_ext_q : Array[Event] = []
+  for ev in self.external_queue {
+    cloned_ext_q.push({ ..ev, data: ev.data.clone_val(), })
+  }
+  let cloned_outbox : Array[Event] = []
+  for ev in self.parent_outbox {
+    cloned_outbox.push({ ..ev, data: ev.data.clone_val(), })
   }
   {
     doc: self.doc,
@@ -221,12 +251,13 @@ pub fn Interpreter::clone_state(self : Interpreter) -> Interpreter {
     states_to_invoke: self.states_to_invoke.copy(),
     history_value: hv,
     initialized_states: init_s,
-    internal_queue: self.internal_queue.copy(),
-    external_queue: self.external_queue.copy(),
+    internal_queue: cloned_int_q,
+    external_queue: cloned_ext_q,
     delayed_sends: ds,
-    invoked_children: Map([]),
-    invoke_owners: Map([]),
-    invoke_specs: Map([]),
+    invoked_children: cloned_children,
+    invoke_owners: cloned_owners,
+    invoke_specs: cloned_specs,
+    invoke_spec_indices: cloned_indices,
     env: self.env.clone_env(),
     logs: self.logs.copy(),
     trace: [],
@@ -238,9 +269,20 @@ pub fn Interpreter::clone_state(self : Interpreter) -> Interpreter {
     next_gen_id: self.next_gen_id,
     error_counter: self.error_counter,
     exited_final: self.exited_final,
-    parent_outbox: [],
+    parent_outbox: cloned_outbox,
     resolver: self.resolver,
   }
+}
+
+///|
+/// Return sorted IDs of currently running invoked child sessions.
+pub fn Interpreter::active_invoke_ids(self : Interpreter) -> Array[String] {
+  let out : Array[String] = []
+  for k, _ in self.invoked_children {
+    out.push(k)
+  }
+  out.sort()
+  out
 }
 
 ///|
@@ -713,8 +755,8 @@ fn Interpreter::start_pending_invokes(self : Interpreter) -> Unit {
     }
     match self.state_map.get(st_id) {
       Some(st) =>
-        for inv in st.invokes {
-          self.launch_invoke(st_id, inv)
+        for idx = 0; idx < st.invokes.length(); idx = idx + 1 {
+          self.launch_invoke(st_id, st.invokes[idx], idx)
         }
       None => ()
     }
@@ -726,6 +768,7 @@ fn Interpreter::launch_invoke(
   self : Interpreter,
   owner_state : String,
   inv : InvokeSpec,
+  spec_index : Int32,
 ) -> Unit {
   let inv_id = match inv.id {
     Some(explicit) => explicit
@@ -864,6 +907,7 @@ fn Interpreter::launch_invoke(
       self.invoked_children.set(inv_id, child)
       self.invoke_owners.set(inv_id, owner_state)
       self.invoke_specs.set(inv_id, inv)
+      self.invoke_spec_indices.set(inv_id, spec_index)
       child.start_with_params(passed)
       // Forward any messages child sent to #_parent during start
       self.collect_child_output(inv_id, child)
@@ -896,6 +940,7 @@ fn Interpreter::collect_child_output(
     self.external_queue.push(done_ev)
     self.invoked_children.remove(inv_id)
     self.invoke_owners.remove(inv_id)
+    self.invoke_spec_indices.remove(inv_id)
   }
 }
 
@@ -972,6 +1017,7 @@ fn Interpreter::cancel_invokes_for_state(
     self.invoked_children.remove(inv_id)
     self.invoke_owners.remove(inv_id)
     self.invoke_specs.remove(inv_id)
+    self.invoke_spec_indices.remove(inv_id)
   }
 }
 
