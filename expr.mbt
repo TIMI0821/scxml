@@ -275,6 +275,10 @@ priv enum JsTok {
   MinusEq
   StarEq
   SlashEq
+  PercentEq
+  AmpEq
+  PipeEq
+  CaretEq
   Eq
   EqEq
   EqEqEq
@@ -284,9 +288,17 @@ priv enum JsTok {
   Lte
   Gt
   Gte
+  Shl
+  Shr
+  UShr
+  Amp
+  Pipe
+  Caret
+  Tilde
   AndAnd
   OrOr
   Bang
+  Arrow
   Question
   Colon
   Semi
@@ -460,6 +472,22 @@ fn tokenize_js(src : String) -> Array[JsTok] raise ScxmlError {
         out.push(NeqEq)
         i += 3
       }
+      ('>', Some('>'), Some('>')) => {
+        out.push(UShr)
+        i += 3
+      }
+      ('<', Some('<'), _) => {
+        out.push(Shl)
+        i += 2
+      }
+      ('>', Some('>'), _) => {
+        out.push(Shr)
+        i += 2
+      }
+      ('=', Some('>'), _) => {
+        out.push(Arrow)
+        i += 2
+      }
       ('=', Some('='), _) => {
         out.push(EqEq)
         i += 2
@@ -508,6 +536,22 @@ fn tokenize_js(src : String) -> Array[JsTok] raise ScxmlError {
         out.push(SlashEq)
         i += 2
       }
+      ('%', Some('='), _) => {
+        out.push(PercentEq)
+        i += 2
+      }
+      ('&', Some('='), _) => {
+        out.push(AmpEq)
+        i += 2
+      }
+      ('|', Some('='), _) => {
+        out.push(PipeEq)
+        i += 2
+      }
+      ('^', Some('='), _) => {
+        out.push(CaretEq)
+        i += 2
+      }
       _ => {
         let tok : JsTok = match c {
           '+' => Plus
@@ -515,6 +559,10 @@ fn tokenize_js(src : String) -> Array[JsTok] raise ScxmlError {
           '*' => Star
           '/' => Slash
           '%' => Percent
+          '&' => Amp
+          '|' => Pipe
+          '^' => Caret
+          '~' => Tilde
           '=' => Eq
           '<' => Lt
           '>' => Gt
@@ -552,6 +600,36 @@ priv struct JsEval {
   env : DataEnv
   in_fn : (String) -> Bool
   mut returned : DmValue?
+  mut break_flag : Bool
+  mut continue_flag : Bool
+  mut thrown : DmValue?
+}
+
+///|
+fn JsEval::new(
+  toks : Array[JsTok],
+  env : DataEnv,
+  in_fn : (String) -> Bool,
+  pos~ : Int32 = 0,
+) -> JsEval {
+  {
+    toks,
+    pos,
+    env,
+    in_fn,
+    returned: None,
+    break_flag: false,
+    continue_flag: false,
+    thrown: None,
+  }
+}
+
+///|
+fn JsEval::is_abrupt(self : JsEval) -> Bool {
+  self.returned is Some(_) ||
+  self.thrown is Some(_) ||
+  self.break_flag ||
+  self.continue_flag
 }
 
 ///|
@@ -593,8 +671,16 @@ pub fn eval_expr(
     raise ScxmlError::new(ExprError, "empty expression")
   }
   let toks = tokenize_js(trimmed)
-  let ev : JsEval = { toks, pos: 0, env, in_fn, returned: None, }
-  let val = ev.parse_assign()
+  let ev = JsEval::new(toks, env, in_fn)
+  let val = ev.parse_comma()
+  match ev.thrown {
+    Some(tv) =>
+      raise ScxmlError::new(
+        ExprError,
+        "Uncaught exception: \{tv.to_js_string()}",
+      )
+    None => ()
+  }
   while ev.peek() == Semi {
     ignore(ev.advance())
   }
@@ -608,16 +694,26 @@ pub fn eval_expr(
 }
 
 ///|
-/// Execute a `<script>` block (sequence of statements: `var`, assignments, `if`, calls).
+/// Execute a `<script>` block (full ES5 statement engine: `var`, `function`,
+/// `if`/`else`, `while`, `do..while`, `for`, `for..in`, `switch`, `try`/`catch`/`finally`,
+/// `throw`, `break`, `continue`, `return`, assignments, and calls).
 pub fn exec_script(
   code : String,
   env : DataEnv,
   in_fn : (String) -> Bool,
 ) -> Unit raise ScxmlError {
   let toks = tokenize_js(code)
-  let ev : JsEval = { toks, pos: 0, env, in_fn, returned: None, }
-  while ev.peek() != Eof && ev.returned is None {
+  let ev = JsEval::new(toks, env, in_fn)
+  while ev.peek() != Eof && !ev.is_abrupt() {
     ev.exec_stmt()
+  }
+  match ev.thrown {
+    Some(tv) =>
+      raise ScxmlError::new(
+        ExprError,
+        "Uncaught exception: \{tv.to_js_string()}",
+      )
+    None => ()
   }
 }
 
@@ -666,7 +762,7 @@ pub fn assign_location(
         "cannot assign to property of undeclared variable '\{root_name}'",
       )
   }
-  let ev : JsEval = { toks, pos: 1, env, in_fn, returned: None, }
+  let ev = JsEval::new(toks, env, in_fn, pos=1)
   while ev.peek() != Eof {
     match ev.peek() {
       Dot => {
@@ -759,6 +855,10 @@ fn tokens_to_js_src(toks : Array[JsTok]) -> String {
       MinusEq => buf.write_string("-=")
       StarEq => buf.write_string("*=")
       SlashEq => buf.write_string("/=")
+      PercentEq => buf.write_string("%=")
+      AmpEq => buf.write_string("&=")
+      PipeEq => buf.write_string("|=")
+      CaretEq => buf.write_string("^=")
       Eq => buf.write_string("=")
       EqEq => buf.write_string("==")
       EqEqEq => buf.write_string("===")
@@ -768,9 +868,17 @@ fn tokens_to_js_src(toks : Array[JsTok]) -> String {
       Lte => buf.write_string("<=")
       Gt => buf.write_string(">")
       Gte => buf.write_string(">=")
+      Shl => buf.write_string("<<")
+      Shr => buf.write_string(">>")
+      UShr => buf.write_string(">>>")
+      Amp => buf.write_string("&")
+      Pipe => buf.write_string("|")
+      Caret => buf.write_string("^")
+      Tilde => buf.write_string("~")
       AndAnd => buf.write_string("&&")
       OrOr => buf.write_string("||")
       Bang => buf.write_string("!")
+      Arrow => buf.write_string("=>")
       Question => buf.write_string("?")
       Colon => buf.write_string(":")
       Semi => buf.write_string(";")
@@ -869,14 +977,8 @@ fn JsEval::invoke_dfunc(
   }
   let call_env : DataEnv = { vars: local_vars, system_vars: local_sys, }
   let toks = tokenize_js(body_src)
-  let ev : JsEval = {
-    toks,
-    pos: 0,
-    env: call_env,
-    in_fn: self.in_fn,
-    returned: None,
-  }
-  while ev.peek() != Eof && ev.returned is None {
+  let ev = JsEval::new(toks, call_env, self.in_fn)
+  while ev.peek() != Eof && !ev.is_abrupt() {
     ev.exec_stmt()
   }
   // Propagate mutations to non-shadowed outer variables back to caller scope
@@ -885,12 +987,26 @@ fn JsEval::invoke_dfunc(
       self.env.vars.set(k, v)
     }
   }
-  ev.returned.unwrap_or(DUndefined)
+  match ev.thrown {
+    Some(tv) => {
+      self.thrown = Some(tv)
+      DUndefined
+    }
+    None => ev.returned.unwrap_or(DUndefined)
+  }
+}
+
+///|
+fn make_error_obj(msg : String) -> DmValue {
+  let m : Map[String, DmValue] = Map([])
+  m.set("name", DString("Error"))
+  m.set("message", DString(msg))
+  DObject(m)
 }
 
 ///|
 fn JsEval::exec_stmt(self : JsEval) -> Unit raise ScxmlError {
-  if self.returned is Some(_) {
+  if self.is_abrupt() {
     return
   }
   while self.peek() == Semi {
@@ -915,12 +1031,34 @@ fn JsEval::exec_stmt(self : JsEval) -> Unit raise ScxmlError {
         self.peek() == Eof {
         DUndefined
       } else {
-        self.parse_assign()
+        self.parse_comma()
       }
       if self.peek() == Semi {
         ignore(self.advance())
       }
       self.returned = Some(ret_val)
+    }
+    Ident("throw") => {
+      ignore(self.advance())
+      let tv = self.parse_comma()
+      if self.peek() == Semi {
+        ignore(self.advance())
+      }
+      self.thrown = Some(tv)
+    }
+    Ident("break") => {
+      ignore(self.advance())
+      if self.peek() == Semi {
+        ignore(self.advance())
+      }
+      self.break_flag = true
+    }
+    Ident("continue") => {
+      ignore(self.advance())
+      if self.peek() == Semi {
+        ignore(self.advance())
+      }
+      self.continue_flag = true
     }
     Ident("var") | Ident("let") | Ident("const") => {
       ignore(self.advance())
@@ -950,11 +1088,14 @@ fn JsEval::exec_stmt(self : JsEval) -> Unit raise ScxmlError {
     Ident("if") => {
       ignore(self.advance())
       self.expect(LParen)
-      let cond = self.parse_assign()
+      let cond = self.parse_comma()
       self.expect(RParen)
+      if self.is_abrupt() {
+        return
+      }
       if cond.is_truthy() {
         self.exec_stmt_or_block()
-        if self.peek() == Ident("else") {
+        if !self.is_abrupt() && self.peek() == Ident("else") {
           ignore(self.advance())
           self.skip_stmt_or_block()
         }
@@ -966,17 +1107,110 @@ fn JsEval::exec_stmt(self : JsEval) -> Unit raise ScxmlError {
         }
       }
     }
+    Ident("while") => {
+      ignore(self.advance())
+      self.expect(LParen)
+      let cond_pos = self.pos
+      let mut depth = 1
+      while self.peek() != Eof && depth > 0 {
+        match self.advance() {
+          LParen => depth += 1
+          RParen => depth -= 1
+          _ => ()
+        }
+      }
+      let body_pos = self.pos
+      self.skip_stmt_or_block()
+      let after_pos = self.pos
+      let mut iters = 0
+      while iters < 10000 {
+        iters += 1
+        self.pos = cond_pos
+        let c = self.parse_comma()
+        if self.is_abrupt() {
+          self.pos = after_pos
+          return
+        }
+        if !c.is_truthy() {
+          break
+        }
+        self.pos = body_pos
+        self.exec_stmt_or_block()
+        if self.break_flag {
+          self.break_flag = false
+          break
+        }
+        if self.continue_flag {
+          self.continue_flag = false
+          continue
+        }
+        if self.returned is Some(_) || self.thrown is Some(_) {
+          self.pos = after_pos
+          return
+        }
+      }
+      self.pos = after_pos
+    }
+    Ident("do") => {
+      ignore(self.advance())
+      let body_pos = self.pos
+      self.skip_stmt_or_block()
+      if self.peek() != Ident("while") {
+        raise ScxmlError::new(ExprError, "expected 'while' after do body")
+      }
+      ignore(self.advance())
+      self.expect(LParen)
+      let cond_pos = self.pos
+      let mut depth = 1
+      while self.peek() != Eof && depth > 0 {
+        match self.advance() {
+          LParen => depth += 1
+          RParen => depth -= 1
+          _ => ()
+        }
+      }
+      if self.peek() == Semi {
+        ignore(self.advance())
+      }
+      let after_pos = self.pos
+      let mut iters = 0
+      while iters < 10000 {
+        iters += 1
+        self.pos = body_pos
+        self.exec_stmt_or_block()
+        if self.break_flag {
+          self.break_flag = false
+          break
+        }
+        if self.continue_flag {
+          self.continue_flag = false
+        }
+        if self.returned is Some(_) || self.thrown is Some(_) {
+          self.pos = after_pos
+          return
+        }
+        self.pos = cond_pos
+        let c = self.parse_comma()
+        if self.is_abrupt() || !c.is_truthy() {
+          break
+        }
+      }
+      self.pos = after_pos
+    }
+    Ident("for") => self.exec_for_stmt()
+    Ident("switch") => self.exec_switch_stmt()
+    Ident("try") => self.exec_try_stmt()
     LBrace => {
       ignore(self.advance())
-      while self.peek() != RBrace && self.peek() != Eof && self.returned is None {
+      while self.peek() != RBrace && self.peek() != Eof && !self.is_abrupt() {
         self.exec_stmt()
       }
-      if self.returned is None {
+      if !self.is_abrupt() {
         self.expect(RBrace)
       }
     }
     _ => {
-      ignore(self.parse_assign())
+      ignore(self.parse_comma())
       if self.peek() == Semi {
         ignore(self.advance())
       }
@@ -985,13 +1219,322 @@ fn JsEval::exec_stmt(self : JsEval) -> Unit raise ScxmlError {
 }
 
 ///|
+fn JsEval::exec_for_stmt(self : JsEval) -> Unit raise ScxmlError {
+  ignore(self.advance()) // 'for'
+  self.expect(LParen)
+  // Detect `for ([var|let|const] ident in expr) body`
+  let saved = self.pos
+  let mut is_for_in = false
+  let mut for_in_var = ""
+  if self.peek() == Ident("var") ||
+    self.peek() == Ident("let") ||
+    self.peek() == Ident("const") {
+    ignore(self.advance())
+  }
+  match self.peek() {
+    Ident(name) => {
+      ignore(self.advance())
+      if self.peek() == Ident("in") {
+        is_for_in = true
+        for_in_var = name
+        ignore(self.advance())
+      }
+    }
+    _ => ()
+  }
+  if is_for_in {
+    let target_val = self.parse_comma()
+    self.expect(RParen)
+    let body_pos = self.pos
+    self.skip_stmt_or_block()
+    let after_pos = self.pos
+    let keys : Array[String] = []
+    match target_val {
+      DObject(map) =>
+        for k, _ in map {
+          if !k.has_prefix("__xml_") {
+            keys.push(k)
+          }
+        }
+      DArray(arr) =>
+        for i = 0; i < arr.length(); i = i + 1 {
+          keys.push("\{i}")
+        }
+      _ => ()
+    }
+    for k in keys {
+      self.env.declare_var(for_in_var, DString(k))
+      self.pos = body_pos
+      self.exec_stmt_or_block()
+      if self.break_flag {
+        self.break_flag = false
+        break
+      }
+      if self.continue_flag {
+        self.continue_flag = false
+        continue
+      }
+      if self.returned is Some(_) || self.thrown is Some(_) {
+        self.pos = after_pos
+        return
+      }
+    }
+    self.pos = after_pos
+    return
+  }
+  // C-style `for (init; cond; update) body`
+  self.pos = saved
+  if self.peek() == Semi {
+    ignore(self.advance())
+  } else {
+    self.exec_stmt()
+  }
+  let cond_pos = self.pos
+  let has_cond = self.peek() != Semi
+  while self.peek() != Semi && self.peek() != Eof {
+    ignore(self.advance())
+  }
+  self.expect(Semi)
+  let update_pos = self.pos
+  let has_update = self.peek() != RParen
+  let mut pdepth = 1
+  while self.peek() != Eof && pdepth > 0 {
+    match self.advance() {
+      LParen => pdepth += 1
+      RParen => pdepth -= 1
+      _ => ()
+    }
+  }
+  let body_pos = self.pos
+  self.skip_stmt_or_block()
+  let after_pos = self.pos
+  let mut iters = 0
+  while iters < 10000 {
+    iters += 1
+    if has_cond {
+      self.pos = cond_pos
+      let c = self.parse_comma()
+      if self.is_abrupt() || !c.is_truthy() {
+        break
+      }
+    }
+    self.pos = body_pos
+    self.exec_stmt_or_block()
+    if self.break_flag {
+      self.break_flag = false
+      break
+    }
+    if self.continue_flag {
+      self.continue_flag = false
+    }
+    if self.returned is Some(_) || self.thrown is Some(_) {
+      self.pos = after_pos
+      return
+    }
+    if has_update {
+      self.pos = update_pos
+      ignore(self.parse_comma())
+      if self.is_abrupt() {
+        break
+      }
+    }
+  }
+  self.pos = after_pos
+}
+
+///|
+fn JsEval::exec_switch_stmt(self : JsEval) -> Unit raise ScxmlError {
+  ignore(self.advance()) // 'switch'
+  self.expect(LParen)
+  let disc = self.parse_comma()
+  self.expect(RParen)
+  self.expect(LBrace)
+  let switch_body_start = self.pos
+  let mut depth = 1
+  while self.peek() != Eof && depth > 0 {
+    match self.advance() {
+      LBrace => depth += 1
+      RBrace => depth -= 1
+      _ => ()
+    }
+  }
+  let after_pos = self.pos
+  self.pos = switch_body_start
+  let mut matched = false
+  let mut default_pos : Int32? = None
+  // First pass: look for matching `case`
+  while self.pos < after_pos - 1 {
+    if self.peek() == Ident("case") {
+      ignore(self.advance())
+      let cv = self.parse_assign()
+      self.expect(Colon)
+      if !matched && js_strict_eq(disc, cv) {
+        matched = true
+      }
+      if matched {
+        while self.pos < after_pos - 1 &&
+              self.peek() != Ident("case") &&
+              self.peek() != Ident("default") &&
+              !self.is_abrupt() {
+          self.exec_stmt()
+        }
+        if self.break_flag {
+          self.break_flag = false
+          self.pos = after_pos
+          return
+        }
+        if self.is_abrupt() {
+          self.pos = after_pos
+          return
+        }
+      } else {
+        while self.pos < after_pos - 1 &&
+              self.peek() != Ident("case") &&
+              self.peek() != Ident("default") {
+          self.skip_stmt_or_block()
+        }
+      }
+    } else if self.peek() == Ident("default") {
+      ignore(self.advance())
+      self.expect(Colon)
+      default_pos = Some(self.pos)
+      if matched {
+        while self.pos < after_pos - 1 &&
+              self.peek() != Ident("case") &&
+              self.peek() != Ident("default") &&
+              !self.is_abrupt() {
+          self.exec_stmt()
+        }
+        if self.break_flag {
+          self.break_flag = false
+        }
+        self.pos = after_pos
+        return
+      } else {
+        while self.pos < after_pos - 1 &&
+              self.peek() != Ident("case") &&
+              self.peek() != Ident("default") {
+          self.skip_stmt_or_block()
+        }
+      }
+    } else {
+      ignore(self.advance())
+    }
+  }
+  if !matched {
+    match default_pos {
+      Some(dp) => {
+        self.pos = dp
+        while self.pos < after_pos - 1 &&
+              self.peek() != Ident("case") &&
+              !self.is_abrupt() {
+          self.exec_stmt()
+        }
+        if self.break_flag {
+          self.break_flag = false
+        }
+      }
+      None => ()
+    }
+  }
+  self.pos = after_pos
+}
+
+///|
+fn JsEval::exec_try_stmt(self : JsEval) -> Unit raise ScxmlError {
+  ignore(self.advance()) // 'try'
+  let try_pos = self.pos
+  self.skip_stmt_or_block()
+  let mut catch_var : String? = None
+  let mut catch_pos : Int32? = None
+  if self.peek() == Ident("catch") {
+    ignore(self.advance())
+    if self.peek() == LParen {
+      ignore(self.advance())
+      match self.advance() {
+        Ident(cn) => catch_var = Some(cn)
+        _ => raise ScxmlError::new(ExprError, "expected catch variable name")
+      }
+      self.expect(RParen)
+    }
+    catch_pos = Some(self.pos)
+    self.skip_stmt_or_block()
+  }
+  let mut finally_pos : Int32? = None
+  if self.peek() == Ident("finally") {
+    ignore(self.advance())
+    finally_pos = Some(self.pos)
+    self.skip_stmt_or_block()
+  }
+  let after_pos = self.pos
+
+  // Execute try block (catching both JS `throw` and runtime `ScxmlError`)
+  self.pos = try_pos
+  let try_res : Result[Unit, ScxmlError] = Ok(self.exec_stmt_or_block()) catch {
+    e => Err(e)
+  }
+  let caught_val : DmValue? = match try_res {
+    Err(e) => Some(make_error_obj(e.to_string()))
+    Ok(_) =>
+      match self.thrown {
+        Some(tv) => {
+          self.thrown = None
+          Some(tv)
+        }
+        None => None
+      }
+  }
+
+  // Execute catch block if error occurred
+  match (caught_val, catch_pos) {
+    (Some(err_v), Some(cp)) => {
+      match catch_var {
+        Some(cn) => self.env.declare_var(cn, err_v)
+        None => ()
+      }
+      self.pos = cp
+      self.exec_stmt_or_block()
+    }
+    (Some(err_v), None) => self.thrown = Some(err_v)
+    (None, _) => ()
+  }
+
+  // Always execute finally block (preserving prior return/throw unless finally overrides)
+  match finally_pos {
+    Some(fp) => {
+      let saved_ret = self.returned
+      let saved_thr = self.thrown
+      let saved_brk = self.break_flag
+      let saved_cnt = self.continue_flag
+      self.returned = None
+      self.thrown = None
+      self.break_flag = false
+      self.continue_flag = false
+      self.pos = fp
+      self.exec_stmt_or_block()
+      if self.returned is None &&
+        self.thrown is None &&
+        !self.break_flag &&
+        !self.continue_flag {
+        self.returned = saved_ret
+        self.thrown = saved_thr
+        self.break_flag = saved_brk
+        self.continue_flag = saved_cnt
+      }
+    }
+    None => ()
+  }
+  self.pos = after_pos
+}
+
+///|
 fn JsEval::exec_stmt_or_block(self : JsEval) -> Unit raise ScxmlError {
   if self.peek() == LBrace {
     ignore(self.advance())
-    while self.peek() != RBrace && self.peek() != Eof && self.returned is None {
+    while self.peek() != RBrace && self.peek() != Eof && !self.is_abrupt() {
       self.exec_stmt()
     }
-    if self.returned is None {
+    if !self.is_abrupt() {
       self.expect(RBrace)
     }
   } else {
@@ -1016,53 +1559,321 @@ fn JsEval::skip_stmt_or_block(self : JsEval) -> Unit {
       }
     }
   } else {
-    while self.peek() != Semi && self.peek() != Eof && self.peek() != RBrace {
-      ignore(self.advance())
+    let mut pdepth = 0
+    let mut bdepth = 0
+    while self.peek() != Eof {
+      let t = self.peek()
+      if pdepth == 0 && bdepth == 0 && (t == Semi || t == RBrace) {
+        if t == Semi {
+          ignore(self.advance())
+        }
+        return
+      }
+      match self.advance() {
+        LParen => pdepth += 1
+        RParen => if pdepth > 0 { pdepth -= 1 }
+        LBrace => bdepth += 1
+        RBrace =>
+          if bdepth > 0 {
+            bdepth -= 1
+            if bdepth == 0 && pdepth == 0 {
+              return
+            }
+          }
+        _ => ()
+      }
     }
-    if self.peek() == Semi {
-      ignore(self.advance())
+  }
+}
+
+///|
+fn JsEval::parse_comma(self : JsEval) -> DmValue raise ScxmlError {
+  let mut val = self.parse_assign()
+  while self.peek() == Comma {
+    ignore(self.advance())
+    val = self.parse_assign()
+  }
+  val
+}
+
+///|
+fn apply_compound_op(op : JsTok, cur : DmValue, rhs : DmValue) -> DmValue {
+  match op {
+    Eq => rhs
+    PlusEq => js_add(cur, rhs)
+    MinusEq => DNumber(cur.to_number() - rhs.to_number())
+    StarEq => DNumber(cur.to_number() * rhs.to_number())
+    SlashEq => DNumber(cur.to_number() / rhs.to_number())
+    PercentEq => {
+      let a = cur.to_number()
+      let b = rhs.to_number()
+      DNumber(a - (a / b).trunc() * b)
     }
+    AmpEq =>
+      DNumber((cur.to_number().to_int() & rhs.to_number().to_int()).to_double())
+    PipeEq =>
+      DNumber((cur.to_number().to_int() | rhs.to_number().to_int()).to_double())
+    CaretEq =>
+      DNumber((cur.to_number().to_int() ^ rhs.to_number().to_int()).to_double())
+    _ => rhs
+  }
+}
+
+///|
+fn is_assign_op(t : JsTok) -> Bool {
+  match t {
+    Eq
+    | PlusEq
+    | MinusEq
+    | StarEq
+    | SlashEq
+    | PercentEq
+    | AmpEq
+    | PipeEq
+    | CaretEq => true
+    _ => false
+  }
+}
+
+///|
+fn JsEval::parse_arrow_body(self : JsEval) -> String {
+  if self.peek() == LBrace {
+    ignore(self.advance())
+    let body_toks : Array[JsTok] = []
+    let mut depth = 1
+    while self.peek() != Eof && depth > 0 {
+      let t = self.advance()
+      match t {
+        LBrace => {
+          depth += 1
+          body_toks.push(t)
+        }
+        RBrace => {
+          depth -= 1
+          if depth > 0 {
+            body_toks.push(t)
+          }
+        }
+        _ => body_toks.push(t)
+      }
+    }
+    tokens_to_js_src(body_toks)
+  } else {
+    // Expression-bodied arrow function: collect tokens until unnested `,`, `)`, `]`, `}`, `;`, or `Eof`
+    let expr_toks : Array[JsTok] = [Ident("return")]
+    let mut pdepth = 0
+    let mut bdepth = 0
+    let mut kdepth = 0
+    while self.peek() != Eof {
+      let t = self.peek()
+      if pdepth == 0 &&
+        bdepth == 0 &&
+        kdepth == 0 &&
+        (t == Comma || t == RParen || t == RBrack || t == RBrace || t == Semi) {
+        break
+      }
+      let adv = self.advance()
+      match adv {
+        LParen => pdepth += 1
+        RParen => if pdepth > 0 { pdepth -= 1 }
+        LBrace => bdepth += 1
+        RBrace => if bdepth > 0 { bdepth -= 1 }
+        LBrack => kdepth += 1
+        RBrack => if kdepth > 0 { kdepth -= 1 }
+        _ => ()
+      }
+      expr_toks.push(adv)
+    }
+    tokens_to_js_src(expr_toks)
   }
 }
 
 ///|
 fn JsEval::parse_assign(self : JsEval) -> DmValue raise ScxmlError {
   let saved = self.pos
-  // Detect property assignment `obj.prop = expr` (e.g. `this.bar = 0`)
+  // 1. Detect single-parameter arrow function `x => ...`
   match self.peek() {
-    Ident(obj_name) =>
-      if self.pos + 3 < self.toks.length() && self.toks[self.pos + 1] == Dot {
-        match (self.toks[self.pos + 2], self.toks[self.pos + 3]) {
-          (Ident(prop), Eq) => {
-            if is_system_var(obj_name) {
-              raise ScxmlError::new(
-                ExprError,
-                "cannot mutate system variable '\{obj_name}'",
-              )
-            }
-            ignore(self.advance())
-            ignore(self.advance())
-            ignore(self.advance())
-            ignore(self.advance())
-            let rhs = self.parse_assign()
-            match self.env.get(obj_name) {
-              Some(DObject(map)) => {
-                map.set(prop, rhs)
-                return rhs
-              }
-              _ =>
-                raise ScxmlError::new(
-                  ExprError,
-                  "cannot assign property '\{prop}' on '\{obj_name}'",
-                )
+    Ident(param_name) =>
+      if self.pos + 1 < self.toks.length() && self.toks[self.pos + 1] == Arrow {
+        ignore(self.advance())
+        ignore(self.advance())
+        let body = self.parse_arrow_body()
+        return DFunc([param_name], body)
+      }
+    LParen => {
+      // Detect `(p1, p2, ...) => ...`
+      let mut idx = self.pos + 1
+      let params : Array[String] = []
+      let mut valid = true
+      while idx < self.toks.length() && self.toks[idx] != RParen {
+        match self.toks[idx] {
+          Ident(p) => {
+            params.push(p)
+            idx += 1
+            if idx < self.toks.length() && self.toks[idx] == Comma {
+              idx += 1
+            } else if idx < self.toks.length() && self.toks[idx] == RParen {
+              break
+            } else {
+              valid = false
+              break
             }
           }
-          _ => ()
+          _ => {
+            valid = false
+            break
+          }
         }
+      }
+      if valid &&
+        idx + 1 < self.toks.length() &&
+        self.toks[idx] == RParen &&
+        self.toks[idx + 1] == Arrow {
+        self.pos = idx + 2
+        let body = self.parse_arrow_body()
+        return DFunc(params, body)
+      }
+    }
+    _ => ()
+  }
+  // 2. Detect compound/indexed lvalue assignment (`obj.a.b = rhs`, `arr[i] += rhs`)
+  match self.peek() {
+    Ident(root_name) =>
+      if self.pos + 1 < self.toks.length() &&
+        (self.toks[self.pos + 1] == Dot || self.toks[self.pos + 1] == LBrack) {
+        // Scan member/index chain to check if immediately followed by an assignment operator
+        let mut scan = self.pos + 1
+        let mut ok_chain = true
+        while scan < self.toks.length() {
+          if self.toks[scan] == Dot {
+            if scan + 1 < self.toks.length() {
+              match self.toks[scan + 1] {
+                Ident(_) => scan += 2
+                _ => {
+                  ok_chain = false
+                  break
+                }
+              }
+            } else {
+              ok_chain = false
+              break
+            }
+          } else if self.toks[scan] == LBrack {
+            scan += 1
+            let mut kdepth = 1
+            while scan < self.toks.length() && kdepth > 0 {
+              match self.toks[scan] {
+                LBrack => kdepth += 1
+                RBrack => kdepth -= 1
+                _ => ()
+              }
+              scan += 1
+            }
+            if kdepth != 0 {
+              ok_chain = false
+              break
+            }
+          } else {
+            break
+          }
+        }
+        if ok_chain &&
+          scan < self.toks.length() &&
+          is_assign_op(self.toks[scan]) {
+          if is_system_var(root_name) {
+            raise ScxmlError::new(
+              ExprError,
+              "cannot mutate system variable '\{root_name}'",
+            )
+          }
+          ignore(self.advance()) // root_name
+          let mut container = match self.env.get(root_name) {
+            Some(v) => v
+            None =>
+              raise ScxmlError::new(
+                ExprError,
+                "ReferenceError: '\{root_name}' is not defined",
+              )
+          }
+          // Walk chain up to final segment
+          while true {
+            match self.peek() {
+              Dot => {
+                ignore(self.advance())
+                let prop = match self.advance() {
+                  Ident(p) => p
+                  _ =>
+                    raise ScxmlError::new(
+                      ExprError,
+                      "expected property name after '.'",
+                    )
+                }
+                if is_assign_op(self.peek()) {
+                  let op = self.advance()
+                  let rhs = self.parse_assign()
+                  match container {
+                    DObject(map) => {
+                      let cur = map.get(prop).unwrap_or(DUndefined)
+                      let nv = apply_compound_op(op, cur, rhs)
+                      map.set(prop, nv)
+                      return nv
+                    }
+                    _ =>
+                      raise ScxmlError::new(
+                        ExprError,
+                        "cannot assign property '\{prop}' on non-object",
+                      )
+                  }
+                } else {
+                  container = get_member(container, prop)
+                }
+              }
+              LBrack => {
+                ignore(self.advance())
+                let key = self.parse_assign()
+                self.expect(RBrack)
+                if is_assign_op(self.peek()) {
+                  let op = self.advance()
+                  let rhs = self.parse_assign()
+                  match (container, key) {
+                    (DObject(map), k) => {
+                      let ks = k.to_js_string()
+                      let cur = map.get(ks).unwrap_or(DUndefined)
+                      let nv = apply_compound_op(op, cur, rhs)
+                      map.set(ks, nv)
+                      return nv
+                    }
+                    (DArray(arr), DNumber(idx_d)) => {
+                      let idx = idx_d.to_int()
+                      if idx < 0 {
+                        raise ScxmlError::new(ExprError, "negative array index")
+                      }
+                      while arr.length() <= idx {
+                        arr.push(DUndefined)
+                      }
+                      let nv = apply_compound_op(op, arr[idx], rhs)
+                      arr[idx] = nv
+                      return nv
+                    }
+                    _ =>
+                      raise ScxmlError::new(
+                        ExprError,
+                        "invalid indexed assignment",
+                      )
+                  }
+                } else {
+                  container = get_index(container, key)
+                }
+              }
+              _ => break
+            }
+          }
+        }
+        self.pos = saved
       }
     _ => ()
   }
-  // Detect simple assignment `ident = expr` or `ident += expr`
+  // 3. Detect simple assignment `ident = expr` or `ident += expr` etc.
   match self.peek() {
     Ident(name) => {
       let op = if self.pos + 1 < self.toks.length() {
@@ -1070,41 +1881,22 @@ fn JsEval::parse_assign(self : JsEval) -> DmValue raise ScxmlError {
       } else {
         Eof
       }
-      match op {
-        Eq | PlusEq | MinusEq | StarEq | SlashEq => {
-          if is_system_var(name) {
-            raise ScxmlError::new(
-              ExprError,
-              "cannot assign to system variable '\{name}'",
-            )
-          }
-          ignore(self.advance())
-          ignore(self.advance())
-          let rhs = self.parse_assign()
-          let next_val : DmValue = match op {
-            Eq => rhs
-            PlusEq => {
-              let cur = self.env.get(name).unwrap_or(DUndefined)
-              js_add(cur, rhs)
-            }
-            MinusEq => {
-              let cur = self.env.get(name).unwrap_or(DUndefined)
-              DNumber(cur.to_number() - rhs.to_number())
-            }
-            StarEq => {
-              let cur = self.env.get(name).unwrap_or(DUndefined)
-              DNumber(cur.to_number() * rhs.to_number())
-            }
-            SlashEq => {
-              let cur = self.env.get(name).unwrap_or(DUndefined)
-              DNumber(cur.to_number() / rhs.to_number())
-            }
-            _ => rhs
-          }
-          self.env.vars.set(name, next_val)
-          return next_val
+      if is_assign_op(op) {
+        if is_system_var(name) {
+          raise ScxmlError::new(
+            ExprError,
+            "cannot assign to system variable '\{name}'",
+          )
         }
-        _ => self.pos = saved
+        ignore(self.advance())
+        ignore(self.advance())
+        let rhs = self.parse_assign()
+        let cur = self.env.get(name).unwrap_or(DUndefined)
+        let next_val = apply_compound_op(op, cur, rhs)
+        self.env.vars.set(name, next_val)
+        return next_val
+      } else {
+        self.pos = saved
       }
     }
     _ => ()
@@ -1143,11 +1935,50 @@ fn JsEval::parse_or(self : JsEval) -> DmValue raise ScxmlError {
 
 ///|
 fn JsEval::parse_and(self : JsEval) -> DmValue raise ScxmlError {
-  let mut left = self.parse_equality()
+  let mut left = self.parse_bit_or()
   while self.peek() == AndAnd {
     ignore(self.advance())
-    let right = self.parse_equality()
+    let right = self.parse_bit_or()
     left = if left.is_truthy() { right } else { left }
+  }
+  left
+}
+
+///|
+fn JsEval::parse_bit_or(self : JsEval) -> DmValue raise ScxmlError {
+  let mut left = self.parse_bit_xor()
+  while self.peek() == Pipe {
+    ignore(self.advance())
+    let right = self.parse_bit_xor()
+    left = DNumber(
+      (left.to_number().to_int() | right.to_number().to_int()).to_double(),
+    )
+  }
+  left
+}
+
+///|
+fn JsEval::parse_bit_xor(self : JsEval) -> DmValue raise ScxmlError {
+  let mut left = self.parse_bit_and()
+  while self.peek() == Caret {
+    ignore(self.advance())
+    let right = self.parse_bit_and()
+    left = DNumber(
+      (left.to_number().to_int() ^ right.to_number().to_int()).to_double(),
+    )
+  }
+  left
+}
+
+///|
+fn JsEval::parse_bit_and(self : JsEval) -> DmValue raise ScxmlError {
+  let mut left = self.parse_equality()
+  while self.peek() == Amp {
+    ignore(self.advance())
+    let right = self.parse_equality()
+    left = DNumber(
+      (left.to_number().to_int() & right.to_number().to_int()).to_double(),
+    )
   }
   left
 }
@@ -1185,32 +2016,32 @@ fn JsEval::parse_equality(self : JsEval) -> DmValue raise ScxmlError {
 
 ///|
 fn JsEval::parse_relational(self : JsEval) -> DmValue raise ScxmlError {
-  let mut left = self.parse_additive()
+  let mut left = self.parse_shift()
   while true {
     match self.peek() {
       Lt => {
         ignore(self.advance())
-        let right = self.parse_additive()
+        let right = self.parse_shift()
         left = DBool(js_lt(left, right))
       }
       Lte => {
         ignore(self.advance())
-        let right = self.parse_additive()
+        let right = self.parse_shift()
         left = DBool(js_lte(left, right))
       }
       Gt => {
         ignore(self.advance())
-        let right = self.parse_additive()
+        let right = self.parse_shift()
         left = DBool(js_lt(right, left))
       }
       Gte => {
         ignore(self.advance())
-        let right = self.parse_additive()
+        let right = self.parse_shift()
         left = DBool(js_lte(right, left))
       }
       Ident("in") => {
         ignore(self.advance())
-        let right = self.parse_additive()
+        let right = self.parse_shift()
         let key = left.to_js_string()
         let found = match right {
           DObject(map) => map.get(key) is Some(_)
@@ -1248,6 +2079,36 @@ fn JsEval::parse_relational(self : JsEval) -> DmValue raise ScxmlError {
           _ => false
         }
         left = DBool(ok)
+      }
+      _ => break
+    }
+  }
+  left
+}
+
+///|
+fn JsEval::parse_shift(self : JsEval) -> DmValue raise ScxmlError {
+  let mut left = self.parse_additive()
+  while true {
+    match self.peek() {
+      Shl => {
+        ignore(self.advance())
+        let right = self.parse_additive()
+        let amt = right.to_number().to_int() & 31
+        left = DNumber((left.to_number().to_int() << amt).to_double())
+      }
+      Shr => {
+        ignore(self.advance())
+        let right = self.parse_additive()
+        let amt = right.to_number().to_int() & 31
+        left = DNumber((left.to_number().to_int() >> amt).to_double())
+      }
+      UShr => {
+        ignore(self.advance())
+        let right = self.parse_additive()
+        let amt = right.to_number().to_int() & 31
+        let u = left.to_number().to_int().reinterpret_as_uint() >> amt
+        left = DNumber(u.to_double())
       }
       _ => break
     }
@@ -1319,6 +2180,76 @@ fn JsEval::parse_unary(self : JsEval) -> DmValue raise ScxmlError {
       ignore(self.advance())
       DNumber(self.parse_unary().to_number())
     }
+    Tilde => {
+      ignore(self.advance())
+      DNumber(self.parse_unary().to_number().to_int().lnot().to_double())
+    }
+    Ident("delete") => {
+      ignore(self.advance())
+      match self.peek() {
+        Ident(root_name) => {
+          if is_system_var(root_name) {
+            return DBool(false)
+          }
+          ignore(self.advance())
+          let mut cur = match self.env.get(root_name) {
+            Some(v) => v
+            None => return DBool(true)
+          }
+          while self.peek() == Dot || self.peek() == LBrack {
+            if self.peek() == Dot {
+              ignore(self.advance())
+              let prop = match self.advance() {
+                Ident(p) => p
+                _ =>
+                  raise ScxmlError::new(
+                    ExprError,
+                    "expected property after '.' in delete",
+                  )
+              }
+              if self.peek() != Dot && self.peek() != LBrack {
+                match cur {
+                  DObject(map) => {
+                    map.remove(prop)
+                    return DBool(true)
+                  }
+                  _ => return DBool(true)
+                }
+              } else {
+                cur = get_member(cur, prop)
+              }
+            } else {
+              ignore(self.advance())
+              let key = self.parse_assign()
+              self.expect(RBrack)
+              if self.peek() != Dot && self.peek() != LBrack {
+                match cur {
+                  DObject(map) => {
+                    map.remove(key.to_js_string())
+                    return DBool(true)
+                  }
+                  DArray(arr) => {
+                    let ix = key.to_number().to_int()
+                    if ix >= 0 && ix < arr.length() {
+                      arr[ix] = DUndefined
+                    }
+                    return DBool(true)
+                  }
+                  _ => return DBool(true)
+                }
+              } else {
+                cur = get_index(cur, key)
+              }
+            }
+          }
+          DBool(false)
+        }
+        _ => {
+          ignore(self.parse_unary())
+          DBool(true)
+        }
+      }
+    }
     Ident("typeof") => {
       ignore(self.advance())
       // In JS, `typeof undeclaredVar` returns "undefined" without throwing!
@@ -1389,6 +2320,10 @@ fn JsEval::parse_unary(self : JsEval) -> DmValue raise ScxmlError {
             _ => DArray(args)
           }
         "Object" => DObject(Map([]))
+        "Error" => {
+          let msg = if args.is_empty() { "" } else { args[0].to_js_string() }
+          make_error_obj(msg)
+        }
         _ =>
           match self.env.get(ctor) {
             Some(DFunc(params, body_src)) => {
@@ -1456,21 +2391,26 @@ fn JsEval::parse_postfix(self : JsEval) -> DmValue raise ScxmlError {
           name == "Math" ||
           name == "JSON" ||
           name == "Array" ||
-          name == "Object"
+          name == "Object" ||
+          name == "Number"
         ) &&
         next_tok == Dot {
         ignore(self.advance())
         ignore(self.advance())
-        let method_name = match self.advance() {
+        let member_name = match self.advance() {
           Ident(m) => m
           _ =>
             raise ScxmlError::new(
               ExprError,
-              "expected method name after '\{name}.'",
+              "expected property or method name after '\{name}.'",
             )
         }
-        let args = self.parse_call_args()
-        eval_static_method(name, method_name, args)
+        if self.peek() == LParen {
+          let args = self.parse_call_args()
+          eval_static_method(name, member_name, args)
+        } else {
+          eval_static_prop(name, member_name)
+        }
       } else {
         root_ident = Some(name)
         self.parse_primary()
@@ -1508,7 +2448,7 @@ fn JsEval::parse_postfix(self : JsEval) -> DmValue raise ScxmlError {
         }
         if self.peek() == LParen {
           let args = self.parse_call_args()
-          val = eval_method_call(val, prop, args)
+          val = self.eval_method_call(val, prop, args)
         } else {
           val = get_member(val, prop)
         }
@@ -1675,12 +2615,39 @@ fn JsEval::eval_global_call(
         [a, ..] => DBool(a.to_number().is_nan())
         [] => DBool(true)
       }
+    "isFinite" =>
+      match args {
+        [a, ..] => {
+          let n = a.to_number()
+          DBool(!n.is_nan() && !n.is_inf())
+        }
+        [] => DBool(false)
+      }
+    "Error" => {
+      let msg = if args.is_empty() { "" } else { args[0].to_js_string() }
+      make_error_obj(msg)
+    }
     _ =>
       match self.env.get(name) {
         Some(DFunc(params, body_src)) =>
           self.invoke_dfunc(params, body_src, args, None)
         _ => raise ScxmlError::new(ExprError, "unknown function '\{name}'")
       }
+  }
+}
+
+///|
+fn eval_static_prop(recv : String, prop : String) -> DmValue {
+  match (recv, prop) {
+    ("Math", "PI") => DNumber(3.141592653589793)
+    ("Math", "E") => DNumber(2.718281828459045)
+    ("Math", "LN2") => DNumber(0.6931471805599453)
+    ("Math", "SQRT2") => DNumber(1.4142135623730951)
+    ("Number", "NaN") => DNumber(0.0 / 0.0)
+    ("Number", "POSITIVE_INFINITY") => DNumber(1.0 / 0.0)
+    ("Number", "NEGATIVE_INFINITY") => DNumber(-1.0 / 0.0)
+    ("Number", "MAX_SAFE_INTEGER") => DNumber(9007199254740991.0)
+    _ => DUndefined
   }
 }
 
@@ -1693,20 +2660,71 @@ fn eval_static_method(
   match (recv, meth) {
     ("Math", "floor") => DNumber(args[0].to_number().floor())
     ("Math", "ceil") => DNumber(args[0].to_number().ceil())
+    ("Math", "round") => DNumber((args[0].to_number() + 0.5).floor())
+    ("Math", "trunc") => DNumber(args[0].to_number().trunc())
     ("Math", "abs") => {
       let n = args[0].to_number()
       DNumber(if n < 0.0 { -n } else { n })
     }
+    ("Math", "sqrt") => DNumber(args[0].to_number().sqrt())
+    ("Math", "sign") => {
+      let n = args[0].to_number()
+      if n.is_nan() {
+        DNumber(0.0 / 0.0)
+      } else if n > 0.0 {
+        DNumber(1.0)
+      } else if n < 0.0 {
+        DNumber(-1.0)
+      } else {
+        DNumber(0.0)
+      }
+    }
+    ("Math", "pow") => {
+      let base = args[0].to_number()
+      let exp = args[1].to_number()
+      DNumber(@math.pow(base, exp))
+    }
     ("Math", "min") => {
-      let a = args[0].to_number()
-      let b = args[1].to_number()
-      DNumber(if a < b { a } else { b })
+      if args.is_empty() {
+        return DNumber(1.0 / 0.0)
+      }
+      let mut best = args[0].to_number()
+      for i = 1; i < args.length(); i = i + 1 {
+        let v = args[i].to_number()
+        if v.is_nan() || v < best {
+          best = v
+        }
+      }
+      DNumber(best)
     }
     ("Math", "max") => {
-      let a = args[0].to_number()
-      let b = args[1].to_number()
-      DNumber(if a > b { a } else { b })
+      if args.is_empty() {
+        return DNumber(-1.0 / 0.0)
+      }
+      let mut best = args[0].to_number()
+      for i = 1; i < args.length(); i = i + 1 {
+        let v = args[i].to_number()
+        if v.is_nan() || v > best {
+          best = v
+        }
+      }
+      DNumber(best)
     }
+    ("Number", "isNaN") =>
+      match args {
+        [DNumber(n)] => DBool(n.is_nan())
+        _ => DBool(false)
+      }
+    ("Number", "isFinite") =>
+      match args {
+        [DNumber(n)] => DBool(!n.is_nan() && !n.is_inf())
+        _ => DBool(false)
+      }
+    ("Number", "isInteger") =>
+      match args {
+        [DNumber(n)] => DBool(!n.is_nan() && !n.is_inf() && n.trunc() == n)
+        _ => DBool(false)
+      }
     ("Array", "isArray") =>
       match args {
         [DArray(_)] => DBool(true)
@@ -1717,11 +2735,55 @@ fn eval_static_method(
         [DObject(map)] => {
           let ks : Array[DmValue] = []
           for k, _ in map {
-            ks.push(DString(k))
+            if !k.has_prefix("__xml_") {
+              ks.push(DString(k))
+            }
           }
           DArray(ks)
         }
         _ => DArray([])
+      }
+    ("Object", "values") =>
+      match args {
+        [DObject(map)] => {
+          let vs : Array[DmValue] = []
+          for k, v in map {
+            if !k.has_prefix("__xml_") {
+              vs.push(v)
+            }
+          }
+          DArray(vs)
+        }
+        _ => DArray([])
+      }
+    ("Object", "entries") =>
+      match args {
+        [DObject(map)] => {
+          let es : Array[DmValue] = []
+          for k, v in map {
+            if !k.has_prefix("__xml_") {
+              es.push(DArray([DString(k), v]))
+            }
+          }
+          DArray(es)
+        }
+        _ => DArray([])
+      }
+    ("Object", "assign") =>
+      match args {
+        [DObject(target), ..] => {
+          for i = 1; i < args.length(); i = i + 1 {
+            match args[i] {
+              DObject(src) =>
+                for k, v in src {
+                  target.set(k, v)
+                }
+              _ => ()
+            }
+          }
+          DObject(target)
+        }
+        _ => DObject(Map([]))
       }
     ("JSON", "stringify") =>
       match args {
@@ -1747,15 +2809,48 @@ fn eval_static_method(
 }
 
 ///|
-fn eval_method_call(
+fn JsEval::eval_method_call(
+  self : JsEval,
   recv : DmValue,
   meth : String,
   args : Array[DmValue],
 ) -> DmValue raise ScxmlError {
+  // 1. User-defined object method (`obj.fn(...)`) with `this` bound to `recv`
+  match recv {
+    DObject(map) =>
+      match map.get(meth) {
+        Some(DFunc(params, body_src)) =>
+          return self.invoke_dfunc(params, body_src, args, Some(recv))
+        _ => ()
+      }
+    _ => ()
+  }
   match (recv, meth) {
     (DArray(arr), "push") => {
       for a in args {
         arr.push(a)
+      }
+      DNumber(arr.length().to_double())
+    }
+    (DArray(arr), "pop") =>
+      match arr.pop() {
+        Some(v) => v
+        None => DUndefined
+      }
+    (DArray(arr), "shift") =>
+      if arr.is_empty() {
+        DUndefined
+      } else {
+        arr.remove(0)
+      }
+    (DArray(arr), "unshift") => {
+      let old = arr.copy()
+      arr.clear()
+      for a in args {
+        arr.push(a)
+      }
+      for item in old {
+        arr.push(item)
       }
       DNumber(arr.length().to_double())
     }
@@ -1775,10 +2870,274 @@ fn eval_method_call(
       }
       DArray(out)
     }
-    (DArray(arr), "pop") =>
-      match arr.pop() {
-        Some(v) => v
-        None => DUndefined
+    (DArray(arr), "slice") => {
+      let len = arr.length()
+      let raw_lo = if args.is_empty() {
+        0
+      } else {
+        args[0].to_number().to_int()
+      }
+      let raw_hi = if args.length() >= 2 {
+        args[1].to_number().to_int()
+      } else {
+        len
+      }
+      let lo = if raw_lo < 0 {
+        let v = len + raw_lo
+        if v < 0 {
+          0
+        } else {
+          v
+        }
+      } else if raw_lo > len {
+        len
+      } else {
+        raw_lo
+      }
+      let hi = if raw_hi < 0 {
+        let v = len + raw_hi
+        if v < 0 {
+          0
+        } else {
+          v
+        }
+      } else if raw_hi > len {
+        len
+      } else {
+        raw_hi
+      }
+      let out : Array[DmValue] = []
+      for i = lo; i < hi; i = i + 1 {
+        out.push(arr[i])
+      }
+      DArray(out)
+    }
+    (DArray(arr), "splice") => {
+      let len = arr.length()
+      let raw_start = if args.is_empty() {
+        0
+      } else {
+        args[0].to_number().to_int()
+      }
+      let start = if raw_start < 0 {
+        let v = len + raw_start
+        if v < 0 {
+          0
+        } else {
+          v
+        }
+      } else if raw_start > len {
+        len
+      } else {
+        raw_start
+      }
+      let del_count = if args.length() >= 2 {
+        let d = args[1].to_number().to_int()
+        if d < 0 {
+          0
+        } else if start + d > len {
+          len - start
+        } else {
+          d
+        }
+      } else {
+        len - start
+      }
+      let removed : Array[DmValue] = []
+      for _i = 0; _i < del_count; _i = _i + 1 {
+        removed.push(arr.remove(start))
+      }
+      if args.length() > 2 {
+        let tail : Array[DmValue] = []
+        while arr.length() > start {
+          tail.push(arr.remove(start))
+        }
+        for i = 2; i < args.length(); i = i + 1 {
+          arr.push(args[i])
+        }
+        for it in tail {
+          arr.push(it)
+        }
+      }
+      DArray(removed)
+    }
+    (DArray(arr), "reverse") => {
+      let mut l = 0
+      let mut r = arr.length() - 1
+      while l < r {
+        let tmp = arr[l]
+        arr[l] = arr[r]
+        arr[r] = tmp
+        l += 1
+        r -= 1
+      }
+      DArray(arr)
+    }
+    (DArray(arr), "sort") => {
+      // Insertion sort (deterministic, supports optional JS comparator callback)
+      let cmp_opt : (Array[String], String)? = match args {
+        [DFunc(p, b), ..] => Some((p, b))
+        _ => None
+      }
+      for i = 1; i < arr.length(); i = i + 1 {
+        let key = arr[i]
+        let mut j = i - 1
+        while j >= 0 {
+          let gt = match cmp_opt {
+            Some((p, b)) =>
+              self.invoke_dfunc(p, b, [arr[j], key], None).to_number() > 0.0
+            None => arr[j].to_js_string() > key.to_js_string()
+          }
+          if gt {
+            arr[j + 1] = arr[j]
+            j -= 1
+          } else {
+            break
+          }
+        }
+        arr[j + 1] = key
+      }
+      DArray(arr)
+    }
+    (DArray(arr), "map") =>
+      match args {
+        [DFunc(p, b), ..] => {
+          let out : Array[DmValue] = []
+          for i = 0; i < arr.length(); i = i + 1 {
+            out.push(
+              self.invoke_dfunc(
+                p,
+                b,
+                [arr[i], DNumber(i.to_double()), DArray(arr)],
+                None,
+              ),
+            )
+          }
+          DArray(out)
+        }
+        _ => raise ScxmlError::new(ExprError, "Array.map expects a function")
+      }
+    (DArray(arr), "filter") =>
+      match args {
+        [DFunc(p, b), ..] => {
+          let out : Array[DmValue] = []
+          for i = 0; i < arr.length(); i = i + 1 {
+            let keep = self
+              .invoke_dfunc(
+                p,
+                b,
+                [arr[i], DNumber(i.to_double()), DArray(arr)],
+                None,
+              )
+              .is_truthy()
+            if keep {
+              out.push(arr[i])
+            }
+          }
+          DArray(out)
+        }
+        _ => raise ScxmlError::new(ExprError, "Array.filter expects a function")
+      }
+    (DArray(arr), "reduce") =>
+      match args {
+        [DFunc(p, b), ..] => {
+          let (init_acc, start_idx) = if args.length() >= 2 {
+            (args[1], 0)
+          } else if !arr.is_empty() {
+            (arr[0], 1)
+          } else {
+            raise ScxmlError::new(
+              ExprError,
+              "Reduce of empty array with no initial value",
+            )
+          }
+          let mut acc = init_acc
+          for i = start_idx; i < arr.length(); i = i + 1 {
+            acc = self.invoke_dfunc(
+              p,
+              b,
+              [acc, arr[i], DNumber(i.to_double()), DArray(arr)],
+              None,
+            )
+          }
+          acc
+        }
+        _ => raise ScxmlError::new(ExprError, "Array.reduce expects a function")
+      }
+    (DArray(arr), "forEach") =>
+      match args {
+        [DFunc(p, b), ..] => {
+          for i = 0; i < arr.length(); i = i + 1 {
+            ignore(
+              self.invoke_dfunc(
+                p,
+                b,
+                [arr[i], DNumber(i.to_double()), DArray(arr)],
+                None,
+              ),
+            )
+          }
+          DUndefined
+        }
+        _ =>
+          raise ScxmlError::new(ExprError, "Array.forEach expects a function")
+      }
+    (DArray(arr), "some") =>
+      match args {
+        [DFunc(p, b), ..] => {
+          for i = 0; i < arr.length(); i = i + 1 {
+            if self
+              .invoke_dfunc(
+                p,
+                b,
+                [arr[i], DNumber(i.to_double()), DArray(arr)],
+                None,
+              )
+              .is_truthy() {
+              return DBool(true)
+            }
+          }
+          DBool(false)
+        }
+        _ => raise ScxmlError::new(ExprError, "Array.some expects a function")
+      }
+    (DArray(arr), "every") =>
+      match args {
+        [DFunc(p, b), ..] => {
+          for i = 0; i < arr.length(); i = i + 1 {
+            if !self
+              .invoke_dfunc(
+                p,
+                b,
+                [arr[i], DNumber(i.to_double()), DArray(arr)],
+                None,
+              )
+              .is_truthy() {
+              return DBool(false)
+            }
+          }
+          DBool(true)
+        }
+        _ => raise ScxmlError::new(ExprError, "Array.every expects a function")
+      }
+    (DArray(arr), "find") =>
+      match args {
+        [DFunc(p, b), ..] => {
+          for i = 0; i < arr.length(); i = i + 1 {
+            if self
+              .invoke_dfunc(
+                p,
+                b,
+                [arr[i], DNumber(i.to_double()), DArray(arr)],
+                None,
+              )
+              .is_truthy() {
+              return arr[i]
+            }
+          }
+          DUndefined
+        }
+        _ => raise ScxmlError::new(ExprError, "Array.find expects a function")
       }
     (DArray(arr), "join") => {
       let sep = if args.is_empty() { "," } else { args[0].to_js_string() }
@@ -1800,6 +3159,15 @@ fn eval_method_call(
       }
       DNumber(-1.0)
     }
+    (DArray(arr), "lastIndexOf") => {
+      let target = if args.is_empty() { DUndefined } else { args[0] }
+      for i = arr.length() - 1; i >= 0; i = i - 1 {
+        if js_strict_eq(arr[i], target) {
+          return DNumber(i.to_double())
+        }
+      }
+      DNumber(-1.0)
+    }
     (DArray(arr), "includes") => {
       let target = if args.is_empty() { DUndefined } else { args[0] }
       for item in arr {
@@ -1809,12 +3177,43 @@ fn eval_method_call(
       }
       DBool(false)
     }
+    (DString(s), "charAt") => {
+      let idx = if args.is_empty() { 0 } else { args[0].to_number().to_int() }
+      let chars = s.to_array()
+      if idx >= 0 && idx < chars.length() {
+        let b = StringBuilder()
+        b.write_char(chars[idx])
+        DString(b.to_string())
+      } else {
+        DString("")
+      }
+    }
+    (DString(s), "charCodeAt") => {
+      let idx = if args.is_empty() { 0 } else { args[0].to_number().to_int() }
+      let chars = s.to_array()
+      if idx >= 0 && idx < chars.length() {
+        DNumber(chars[idx].to_int().to_double())
+      } else {
+        DNumber(0.0 / 0.0)
+      }
+    }
     (DString(s), "indexOf") => {
       let sub = if args.is_empty() { "" } else { args[0].to_js_string() }
       match s.find(sub) {
         Some(idx) => DNumber(idx.to_double())
         None => DNumber(-1.0)
       }
+    }
+    (DString(s), "lastIndexOf") => {
+      let sub = if args.is_empty() { "" } else { args[0].to_js_string() }
+      match s.rev_find(sub) {
+        Some(idx) => DNumber(idx.to_double())
+        None => DNumber(-1.0)
+      }
+    }
+    (DString(s), "includes") => {
+      let sub = if args.is_empty() { "" } else { args[0].to_js_string() }
+      DBool(s.contains(sub))
     }
     (DString(s), "startsWith") => {
       let p = if args.is_empty() { "" } else { args[0].to_js_string() }
@@ -1827,6 +3226,27 @@ fn eval_method_call(
     (DString(s), "toLowerCase") => DString(s.to_lower())
     (DString(s), "toUpperCase") => DString(s.to_upper())
     (DString(s), "trim") => DString(s.trim().to_owned())
+    (DString(s), "replace") => {
+      let pat = if args.is_empty() { "" } else { args[0].to_js_string() }
+      let rep = if args.length() >= 2 { args[1].to_js_string() } else { "" }
+      DString(s.replace(old=pat, new=rep))
+    }
+    (DString(s), "repeat") => {
+      let n = if args.is_empty() { 0 } else { args[0].to_number().to_int() }
+      let buf = StringBuilder()
+      for _i = 0; _i < n; _i = _i + 1 {
+        buf.write_string(s)
+      }
+      DString(buf.to_string())
+    }
+    (DString(s), "concat") => {
+      let buf = StringBuilder()
+      buf.write_string(s)
+      for a in args {
+        buf.write_string(a.to_js_string())
+      }
+      DString(buf.to_string())
+    }
     (DString(s), "split") => {
       let sep = if args.is_empty() { "" } else { args[0].to_js_string() }
       let out : Array[DmValue] = []
@@ -1836,13 +3256,77 @@ fn eval_method_call(
       DArray(out)
     }
     (DString(s), "slice") | (DString(s), "substring") => {
-      let lo = if args.is_empty() { 0 } else { args[0].to_number().to_int() }
-      let hi = if args.length() >= 2 {
+      let len = s.length()
+      let raw_lo = if args.is_empty() {
+        0
+      } else {
+        args[0].to_number().to_int()
+      }
+      let raw_hi = if args.length() >= 2 {
         args[1].to_number().to_int()
       } else {
-        s.length()
+        len
+      }
+      let lo = if meth == "slice" && raw_lo < 0 {
+        let v = len + raw_lo
+        if v < 0 {
+          0
+        } else {
+          v
+        }
+      } else if raw_lo < 0 {
+        0
+      } else {
+        raw_lo
+      }
+      let hi = if meth == "slice" && raw_hi < 0 {
+        let v = len + raw_hi
+        if v < 0 {
+          0
+        } else {
+          v
+        }
+      } else if raw_hi < 0 {
+        0
+      } else {
+        raw_hi
       }
       DString(s.clamped_view(start=lo, end=hi).to_owned())
+    }
+    (DString(s), "substr") => {
+      let len = s.length()
+      let raw_lo = if args.is_empty() {
+        0
+      } else {
+        args[0].to_number().to_int()
+      }
+      let lo = if raw_lo < 0 {
+        let v = len + raw_lo
+        if v < 0 {
+          0
+        } else {
+          v
+        }
+      } else {
+        raw_lo
+      }
+      let hi = if args.length() >= 2 {
+        lo + args[1].to_number().to_int()
+      } else {
+        len
+      }
+      DString(s.clamped_view(start=lo, end=hi).to_owned())
+    }
+    (DObject(map), "hasOwnProperty") => {
+      let key = if args.is_empty() { "" } else { args[0].to_js_string() }
+      DBool(map.get(key) is Some(_))
+    }
+    (DObject(map), "hasAttribute") => {
+      let attr_name = if args.is_empty() { "" } else { args[0].to_js_string() }
+      match map.get("__xml_attrs__") {
+        Some(DObject(attrs)) => DBool(attrs.get(attr_name) is Some(_))
+        _ => DBool(false)
+      }
     }
     (DObject(map), "getAttribute") => {
       let attr_name = if args.is_empty() { "" } else { args[0].to_js_string() }
