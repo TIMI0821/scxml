@@ -115,9 +115,7 @@ pub fn verify_legal_configuration(
 }
 
 ///|
-/// Automatically extract the external event alphabet from all transitions in `doc`.
-pub fn extract_event_alphabet(doc : ScxmlDoc) -> Array[String] {
-  let out : Array[String] = []
+fn collect_alphabet_from_doc(doc : ScxmlDoc, out : Array[String]) -> Unit {
   for st in doc.all_states() {
     for tr in st.transitions {
       for ev in tr.events {
@@ -137,7 +135,38 @@ pub fn extract_event_alphabet(doc : ScxmlDoc) -> Array[String] {
         }
       }
     }
+    for inv in st.invokes {
+      match inv.content {
+        Some(XmlContent(el)) => {
+          let r : Result[ScxmlDoc, ScxmlError] = Ok(parse_scxml_element(el)) catch {
+            e => Err(e)
+          }
+          match r {
+            Ok(cdoc) => collect_alphabet_from_doc(cdoc, out)
+            Err(_) => ()
+          }
+        }
+        Some(TextContent(s)) => {
+          let r : Result[ScxmlDoc, ScxmlError] = Ok(parse_scxml(s)) catch {
+            e => Err(e)
+          }
+          match r {
+            Ok(cdoc) => collect_alphabet_from_doc(cdoc, out)
+            Err(_) => ()
+          }
+        }
+        _ => ()
+      }
+    }
   }
+}
+
+///|
+/// Automatically extract the external event alphabet from all transitions
+/// in `doc` (including inline `<invoke>` child statecharts).
+pub fn extract_event_alphabet(doc : ScxmlDoc) -> Array[String] {
+  let out : Array[String] = []
+  collect_alphabet_from_doc(doc, out)
   out
 }
 
@@ -191,7 +220,80 @@ fn state_fingerprint(interp : Interpreter) -> String {
       buf.write_char(';')
     }
   }
+  // Include canonical sorted pending timers (relative remaining delay so timer-only
+  // transitions and cancellations are distinguished while periodic resets converge)
+  if !interp.delayed_sends.is_empty() {
+    let tkeys : Array[String] = []
+    for ds in interp.delayed_sends {
+      let rem = if ds.fire_at_ms > interp.now_ms {
+        ds.fire_at_ms - interp.now_ms
+      } else {
+        0L
+      }
+      let tgt = ds.target.unwrap_or("")
+      let data_s = if ds.event.data is DUndefined {
+        ""
+      } else {
+        ds.event.data.to_json().stringify()
+      }
+      let entry = "\{ds.id}@\{rem}:\{ds.event.name}:\{tgt}:\{data_s}"
+      if !tkeys.contains(entry) {
+        tkeys.push(entry)
+      }
+    }
+    tkeys.sort()
+    buf.write_string("|T:")
+    for tk in tkeys {
+      buf.write_string(tk)
+      buf.write_char(';')
+    }
+  }
+  // Include recursive fingerprints of active invoked child sessions
+  let cids = interp.active_invoke_ids()
+  if !cids.is_empty() {
+    buf.write_string("|C:")
+    for cid in cids {
+      match interp.invoked_children.get(cid) {
+        Some(ch) => {
+          buf.write_string(cid)
+          buf.write_string("={")
+          buf.write_string(state_fingerprint(ch))
+          buf.write_string("};")
+        }
+        None => ()
+      }
+    }
+  }
   buf.to_string()
+}
+
+///|
+/// Expand all outgoing transitions from `cur`: every external event in
+/// `alphabet` PLUS advancing virtual time to the earliest pending timer across
+/// both `cur` and any active invoked child sessions.
+fn expand_transitions(
+  cur : Interpreter,
+  alphabet : Array[String],
+) -> Array[(String, Interpreter)] {
+  let out : Array[(String, Interpreter)] = []
+  if !cur.running {
+    return out
+  }
+  for ev_name in alphabet {
+    let next = cur.clone_state()
+    next.send(ev_name)
+    out.push((ev_name, next))
+  }
+  match cur.earliest_timer_ms(cur.now_ms + 86400000L) {
+    Some(min_fire) => {
+      let delta = if min_fire > cur.now_ms { min_fire - cur.now_ms } else { 1L }
+      let next = cur.clone_state()
+      next.advance_time(delta)
+      out.push(("@advance(\{delta}ms)", next))
+    }
+    None => ()
+  }
+  out
 }
 
 ///|
@@ -277,13 +379,12 @@ pub fn model_check(
       continue
     }
 
-    // Try every event in alphabet (plus advancing pending delayed timer if any)
+    // Try every event in alphabet + advancing earliest pending parent/child timer
     let cur_fp = state_fingerprint(cur)
     let mut any_outgoing_change = false
 
-    for ev_name in alphabet {
-      let next_interp = cur.clone_state()
-      next_interp.send(ev_name)
+    for step in expand_transitions(cur, alphabet) {
+      let (label, next_interp) = step
       explored_edges += 1
       let next_fp = state_fingerprint(next_interp)
       if next_fp != cur_fp {
@@ -294,35 +395,7 @@ pub fn model_check(
           } else {
             visited.set(next_fp, true)
             let next_trace = trace.copy()
-            next_trace.push(ev_name)
-            queue.push((next_interp, next_trace))
-          }
-        }
-      }
-    }
-
-    // Also explore firing the earliest pending timer if present
-    if !cur.delayed_sends.is_empty() {
-      let mut min_fire = cur.delayed_sends[0].fire_at_ms
-      for ds in cur.delayed_sends {
-        if ds.fire_at_ms < min_fire {
-          min_fire = ds.fire_at_ms
-        }
-      }
-      let delta = if min_fire > cur.now_ms { min_fire - cur.now_ms } else { 1L }
-      let next_interp = cur.clone_state()
-      next_interp.advance_time(delta)
-      explored_edges += 1
-      let next_fp = state_fingerprint(next_interp)
-      if next_fp != cur_fp {
-        any_outgoing_change = true
-        if visited.get(next_fp) is None {
-          if visited.length() >= max_states {
-            truncated = true
-          } else {
-            visited.set(next_fp, true)
-            let next_trace = trace.copy()
-            next_trace.push("@advance(\{delta}ms)")
+            next_trace.push(label)
             queue.push((next_interp, next_trace))
           }
         }
@@ -394,11 +467,10 @@ pub fn find_shortest_path(
     if !cur.running {
       continue
     }
-    for ev_name in alphabet {
-      let next = cur.clone_state()
-      next.send(ev_name)
+    for step in expand_transitions(cur, alphabet) {
+      let (label, next) = step
       let next_trace = trace.copy()
-      next_trace.push(ev_name)
+      next_trace.push(label)
       if next.is_in(target_state_id) {
         return Some(next_trace)
       }
@@ -465,9 +537,8 @@ pub fn check_liveness(
     if !cur.running {
       continue
     }
-    for ev_name in alphabet {
-      let next_interp = cur.clone_state()
-      next_interp.send(ev_name)
+    for step in expand_transitions(cur, alphabet) {
+      let (label, next_interp) = step
       let next_fp = state_fingerprint(next_interp)
       match fp_to_idx.get(next_fp) {
         Some(dst_idx) =>
@@ -481,7 +552,7 @@ pub fn check_liveness(
             let dst_idx = nodes.length()
             fp_to_idx.set(next_fp, dst_idx)
             let next_trace = trace.copy()
-            next_trace.push(ev_name)
+            next_trace.push(label)
             nodes.push((next_interp, next_trace))
             rev_adj.push([cur_idx])
           }
@@ -598,14 +669,13 @@ pub fn check_invariants(
     if !cur.running {
       continue
     }
-    for ev_name in alphabet {
-      let next = cur.clone_state()
-      next.send(ev_name)
+    for step in expand_transitions(cur, alphabet) {
+      let (label, next) = step
       let fp = state_fingerprint(next)
       if visited.get(fp) is None && visited.length() < max_states {
         visited.set(fp, true)
         let next_trace = trace.copy()
-        next_trace.push(ev_name)
+        next_trace.push(label)
         queue.push((next, next_trace))
       }
     }
@@ -643,9 +713,8 @@ pub fn to_reachability_mermaid(
       continue
     }
     let cur_fp = state_fingerprint(cur)
-    for ev_name in alphabet {
-      let next = cur.clone_state()
-      next.send(ev_name)
+    for step in expand_transitions(cur, alphabet) {
+      let (label, next) = step
       let next_fp = state_fingerprint(next)
       if next_fp == cur_fp {
         continue
@@ -663,7 +732,7 @@ pub fn to_reachability_mermaid(
           }
       }
       if dst_idx >= 0 {
-        edges.push((cur_idx, dst_idx, ev_name))
+        edges.push((cur_idx, dst_idx, label))
       }
     }
   }
