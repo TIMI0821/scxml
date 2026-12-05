@@ -23,16 +23,16 @@ MoonSCXML 是面向 MoonBit 生态的纯原生 **W3C SCXML 1.0 状态图执行�
 
 ## 拟实现的核心功能
 
-- **XML 1.0 与 SCXML 1.0 解析/序列化及静态校验**：支持完整 AST、源码 Span 追踪、无损规范 SCXML 1.0 XML 序列化（含 `<invoke>` 与 `<donedata>`）及重复 ID/非法目标/并发历史静态诊断；
-- **完整 W3C SCXML 1.0 §B.1 Null 与 §B.2 ECMAScript（ES5 核心）数据模型**：支持 `In()` 谓词、完整 ES5 控制流（`for`/`for..in`/`while`/`do..while`/`switch`/`try..catch..finally`/`throw`/`break`/`continue`）、位运算、`delete`、嵌套左值赋值、`this` 绑定对象方法、一等函数/构造函数/箭头函数、高阶数组方法（`map`/`filter`/`reduce`/`some`/`every`/`find`/`sort`/`splice`）、`String`/`Object`/`Math`/`Number`/`JSON`/`Error` 内建及 §B.2.8 XML DOM 与只读系统变量保护；
-- **W3C SCXML 1.0 Appendix D 执行引擎与 Sans-I/O `ResourceResolver`**：LCCA、冲突抢占、正交 `<parallel>`、浅/深 `<history>`、独立 `<onentry>`/`<onexit>` 块隔离、父子同步虚拟时钟、嵌套 `<invoke>` 及可插拔零 syscall 资源解析；
-- **活动子机递归无损快照与追踪导出（v2）**：`export_snapshot` / `restore_snapshot` 递归保存并恢复父状态机与全部活跃 `<invoke>` 子机（含子机文档、状态配置、数据模型、历史记忆、子机定时器与队列），恢复时强制校验父子所有权与 Appendix D 合法配置不变量；
-- **定时器与活动子机感知的形式化模型检测器**：状态指纹编码相对剩余定时器与活动子机状态，5 个核心 API（`model_check`、`find_shortest_path`、`check_liveness`、`check_invariants`、`to_reachability_mermaid`）统一探索事件与 `@advance(Δms)` 定时器路径，不遗漏仅改变定时器的后续状态迁移；
-- **XState v5 双向互操作、多格式可视化与自动化验证门禁**：Mermaid / DOT / SVG 导出、60 项原创离线测试、按需拉取 178 / 178（100%）官方 W3C IRP CI 门禁、四目标跨后端字节一致校验与 `moon bench` 基准。
+- **XML 1.0 与 SCXML 1.0 解析/序列化及静态校验**：支持完整 AST、源码 Span 追踪、无损规范 SCXML 1.0 XML 序列化（含 `<invoke>`、`<donedata>` 与独立 `<onentry>`/`<onexit>` 块隔离保留）及重复 ID/非法目标/并发历史静态诊断；
+- **完整 W3C SCXML 1.0 §B.1 Null 与 §B.2 ECMAScript（ES5 标准语义）数据模型**：严格执行 `datamodel="null"`（仅 `In()` 谓词、`<assign>` 抛出 `error.execution`）及 `datamodel="ecmascript"` 完整 ES5 语义——真短路 `&&`/`||`/`?:`、词法闭包（含可变状态闭包）、函数提升、`arguments`、`instanceof`（含用户构造函数）、纯 MoonBit `RegExp` 字面量与正则方法、完整控制流（`for`/`for..in`/`while`/`do..while`/`switch`/`try..catch..finally`/`throw`/`break`/`continue`）、位运算、`delete`、嵌套左值赋值、`this` 绑定对象方法、高阶数组方法（`map`/`filter`/`reduce`/`some`/`every`/`find`/`sort`/`splice`）、`String`/`Object`/`Math`/`Number`/`JSON`/`Error` 内建及 §B.2.8 XML DOM 与只读系统变量保护；
+- **W3C SCXML 1.0 Appendix D 执行引擎与 Sans-I/O `ResourceResolver`**：LCCA、冲突抢占、正交 `<parallel>`、浅/深 `<history>`、独立 `<onentry>`/`<onexit>` 块隔离、父子同步虚拟时钟、多层嵌套 `<invoke>` 及可插拔零 syscall 资源解析；
+- **活动子机递归无损快照与追踪导出（v2）**：`export_snapshot` / `restore_snapshot` 递归保存并恢复父状态机与多层活跃 `<invoke>` 子机（含子机文档、状态配置、数据模型含函数/闭包/正则与 `_event`、历史记忆、子机定时器与队列），恢复时强制校验父子所有权与 Appendix D 合法配置不变量；
+- **定时器与活动子机感知的形式化模型检测器**：状态指纹编码相对剩余定时器与活动子机状态，5 个核心 API（`model_check`、`find_shortest_path`、`check_liveness`、`check_invariants`、`to_reachability_mermaid`）统一探索事件与任意跨度 `@advance(Δms)` 定时器路径，不遗漏仅改变定时器的后续状态迁移；
+- **XState v5 双向互操作、多格式可视化与自动化验证门禁**：Mermaid / DOT / SVG 导出、69 项原创离线测试、按需拉取 178 / 178（100%）官方 W3C IRP CI 门禁、四目标跨后端字节一致校验与 `moon bench` 基准。
 
 ## 标准参考、范围边界与许可证说明
 
-- **参考标准**：W3C State Chart XML (SCXML) 1.0 Recommendation（https://www.w3.org/TR/scxml/ ，覆盖核心算法 Appendix D、§B.1 Null 与 §B.2 ECMAScript ES5 核心语义）
-- **外部一致性验证方式**：仓库与 `mooncakes.io` 包**不包含、不再分发任何第三方 W3C 测试文件**；离线 `moon test` 运行 60 项原创 Apache-2.0 测试，CI 与本地通过 `scripts/w3c_irp_harness.py --fetch` 按需从上游实时拉取固定版本 W3C SCXML 1.0 IRP 语料至 `.gitignore` 缓存目录执行 178 / 178（100%）一致性门禁。
+- **参考标准**：W3C State Chart XML (SCXML) 1.0 Recommendation（https://www.w3.org/TR/scxml/ ，覆盖核心算法 Appendix D、§B.1 Null 与 §B.2 ECMAScript ES5 标准语义）
+- **外部一致性验证方式**：仓库与 `mooncakes.io` 包**不包含、不再分发任何第三方 W3C 测试文件**；离线 `moon test` 运行 69 项原创 Apache-2.0 测试，CI 与本地通过 `scripts/w3c_irp_harness.py --fetch` 按需从上游实时拉取固定版本 W3C SCXML 1.0 IRP 语料至 `.gitignore` 缓存目录执行 178 / 178（100%）一致性门禁。
 - **明确边界**：纯 Sans-I/O 确定性内核显式排除需常驻 HTTP 服务的可选 BasicHTTP 处理器（12 项）、人工交互 IRP 用例（9 项）及非确定性浏览器宿主 API（`window`、实时系统时钟 `Date.now()`、`Math.random()`、异步网络 I/O）。
 - **本项目许可证**：Apache-2.0（覆盖仓库与发布包全部源码，零第三方版权文件混入）

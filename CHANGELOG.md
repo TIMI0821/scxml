@@ -2,6 +2,22 @@
 
 All notable changes to **MoonSCXML (`TIMI0821/scxml`)** are documented in this file.
 
+## [0.5.0] - 2026-12-05
+
+### Added & Hardened (ES5 Datamodel, Snapshot Fidelity & Spec Edge Cases)
+- **Pure MoonBit ES5 `RegExp` Engine (`regexp.mbt` + `expr.mbt`)**:
+  - Added `/pattern/flags` literal lexing (with division `/` & `/=` disambiguation), `new RegExp(pat, flags)` / `RegExp(pat, flags)`, `RegExp.prototype.test` / `.exec`, properties (`source`, `flags`, `global`, `ignoreCase`), `instanceof RegExp`, and regex-powered `String.prototype.match`, `.search`, `.replace` (`g`/`i`), and `.split`.
+- **True ES5 Short-Circuit Evaluation, Lexical Closures, Hoisting, `arguments` & `instanceof UserCtor` (`expr.mbt`)**:
+  - Fixed eager evaluation in `&&`, `||`, and `?:` so guard expressions like `obj && obj.nested.id === 1` and `arr.length > 0 ? arr[0].id : 'x'` never throw or execute skipped side effects.
+  - Added `DmValue::DClosure` with shared mutable lexical scope capture (supporting curried functions, stateful counters, and HOF callbacks), `arguments` array binding, ES5 §10.5 top-level `function` declaration hoisting, and user constructor tagging for `instanceof UserCtor`.
+- **Lossless v2 Snapshot Persistence for Closures, Functions, `RegExp` & `_event` (`snapshot.mbt`)**:
+  - Upgraded `export_snapshot` / `restore_snapshot` to preserve `DFunc`, stateful `DClosure` (including captured lexical variables), `DRegExp`, `DUndefined` inside nested objects/arrays, and `_event`, verified including 2-level nested active `<invoke>` (`parent -> child -> grandchild`).
+- **W3C §3.8/§3.9 `<onentry>`/`<onexit>` Block Export Isolation, §B.1 `NullDatamodel` Enforcement & Unbounded Timer Horizon (`export.mbt`, `engine.mbt`, `modelcheck.mbt`)**:
+  - `to_scxml_xml` now preserves separate `<onentry>`/`<onexit>` elements for each sibling `Block` so W3C block error isolation survives XML round-trips and active-child snapshots.
+  - Enforced W3C SCXML 1.0 §B.1 `NullDatamodel` semantics (`<assign>` raises `error.execution`, `<data>`/`<script>` ignored, `In()` predicates supported).
+  - Removed the 24-hour cap in `expand_transitions` so model checking explores arbitrarily long-horizon timers (e.g. 7-day timeouts).
+- **Red-Team Regression Suite (`redteam_v050_test.mbt`)**: Expanded offline Apache-2.0 MoonBit tests to **69 / 69** alongside **178 / 178 (100.0%)** W3C SCXML 1.0 IRP conformance.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added & Fixed
@@ -46,4 +62,4 @@ All notable changes to **MoonSCXML (`TIMI0821/scxml`)** are documented in this f
 ## [0.1.0] - 2026-12-03
 
 ### Added
-- Initial public release of **MoonSCXML (`TIMI0821/scxml`)** on `mooncakes.io`: pure MoonBit XML 1.0 parser, W3C SCXML 1.0 AST & static validator, embedded ECMAScript-subset evaluator, W3C Appendix D execution engine, bounded BFS model checker, bidirectional XState v5 JSON interop, Mermaid/DOT/SVG visualizers, randomized property fuzzing, `moon bench` suite, and `169 / 169` (100.0%) W3C IRP pass rate.
+- Initial public release of **MoonSCXML (`TIMI0821/scxml`)** on `mooncakes.io`: pure MoonBit XML 1.0 parser, W3C SCXML 1.0 AST & static validator, embedded ECMAScript evaluator, W3C Appendix D execution engine, bounded BFS model checker, bidirectional XState v5 JSON interop, Mermaid/DOT/SVG visualizers, randomized property fuzzing, `moon bench` suite, and `169 / 169` (100.0%) W3C IRP pass rate.

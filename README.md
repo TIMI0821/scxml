@@ -27,7 +27,7 @@ Prior to `TIMI0821/scxml`, zero packages on `mooncakes.io` implemented W3C SCXML
 | W3C Appendix D LCCA / conflict preemption | No | Custom HSM | Replay only | **Yes (Verified)** |
 | Orthogonal `<parallel>` & `done.state.<id>` | No | Limited | No | **Yes** |
 | Shallow & deep `<history>` restoration | No | No | No | **Yes** |
-| W3C §B.1 Null & §B.2 ECMAScript (ES5) datamodel (`In()`, loops, `try/catch`, HOFs, DOM) | No | No | No | **Yes** |
+| W3C §B.1 Null & §B.2 ECMAScript (ES5) datamodel (`In()`, short-circuit, closures, `RegExp`, loops, `try/catch`, HOFs, DOM) | No | No | No | **Yes** |
 | Sans-I/O `ResourceResolver` (`<data src>`, `<invoke src>`) | No | No | No | **Yes** |
 | Deterministic virtual clock & recursive active sub-machine JSON snapshots | No | No | Replay only | **Yes** |
 | Timer- & child-aware BFS + CTL `AG EF` liveness model checker | No | No | No | **Yes** |
@@ -38,7 +38,7 @@ Prior to `TIMI0821/scxml`, zero packages on `mooncakes.io` implemented W3C SCXML
 
 - **Toolchain**: `moonc >= 1.0.0-rc1` (verified on `moonc v1.0.0-rc1+3c0520448`, `moon 0.1.20261126`).
 - **Targets**: `wasm-gc` (default), `wasm`, `js`, `native` — verified bit-for-bit identical in Linux CI.
-- **Dependencies**: Pure MoonBit standard library only (`moonbitlang/core/json`, `moonbitlang/core/string`).
+- **Dependencies**: Pure MoonBit standard library only (`moonbitlang/core/json`, `moonbitlang/core/math`, `moonbitlang/core/string`).
 
 ```bash
 moon add TIMI0821/scxml
@@ -144,16 +144,16 @@ receipt=REC-299, final_completed=true
 | --- | --- | --- |
 | Pure XML 1.0 parser & serializer | `xml.mbt`, `span.mbt` (`parse_xml`, `XmlElement::to_xml_string`) | `xml_parser_wbtest.mbt`, `comprehensive_test.mbt` |
 | SCXML 1.0 AST & static validator | `ast.mbt`, `parser.mbt`, `validator.mbt` (`parse`, `validate`, `is_valid`) | `xml_parser_wbtest.mbt`, `edge_cases_test.mbt` |
-| W3C §B.1 Null & §B.2 ECMAScript (ES5) datamodel | `expr.mbt` (`eval_expr`, `exec_script`, `assign_location`, `DmValue`) | `expr_wbtest.mbt`, `es5_datamodel_test.mbt`, W3C IRP §B.2 (21/21) |
+| W3C §B.1 Null & §B.2 ECMAScript (ES5) datamodel | `expr.mbt`, `regexp.mbt` (`eval_expr`, `exec_script`, `assign_location`, `DmValue`) | `expr_wbtest.mbt`, `es5_datamodel_test.mbt`, `redteam_v050_test.mbt`, W3C IRP §B.2 (21/21) |
 | W3C Appendix D engine + Sans-I/O `ResourceResolver` | `engine.mbt`, `scxml.mbt` (`start`, `Interpreter`, `resolver~`, `active_invoke_ids`) | `engine_wbtest.mbt`, **178/178 W3C IRP**, `property_invariants_test.mbt` |
-| Recursive JSON snapshot v2 (incl. active `<invoke>` children) & trace | `snapshot.mbt` (`export_snapshot`, `restore_snapshot`, `export_trace_json`) | `snapshot_wbtest.mbt`, `examples/snapshot_workflow` |
+| Recursive JSON snapshot v2 (incl. active `<invoke>` children, closures & `RegExp`) & trace | `snapshot.mbt` (`export_snapshot`, `restore_snapshot`, `export_trace_json`) | `snapshot_wbtest.mbt`, `redteam_v050_test.mbt`, `examples/snapshot_workflow` |
 | Timer- & child-aware BFS + CTL `AG EF` liveness model checker | `modelcheck.mbt` (`model_check`, `check_liveness`, `check_invariants`, `to_reachability_mermaid`) | `modelcheck_wbtest.mbt`, `examples/tcp_protocol_verifier` |
 | XState v5 JSON & Mermaid/DOT/SVG | `xstate.mbt`, `export.mbt` (`from_xstate_json`, `to_xstate_json`, `to_mermaid`, `to_dot`, `to_svg`) | `scxml_test.mbt`, `edge_cases_test.mbt`, `property_invariants_test.mbt` |
 | Cross-backend determinism & benchmarks | `.github/workflows/ci.yml`, `bench_test.mbt` | 4-target CI (`wasm-gc`==`js`==`native` diff), `moon bench` |
 
 ## Official W3C SCXML 1.0 IRP Conformance
 
-To keep this repository and the `mooncakes.io` package **100% original Apache-2.0 code** with **zero third-party fixture redistribution**, MoonSCXML does **not** vendor W3C test files. Instead, `scripts/w3c_irp_harness.py --fetch` downloads the pinned upstream W3C SCXML 1.0 IRP corpus (`tklab-tud/uscxml@11013b76a0` + `https://www.w3.org/Voice/2013/scxml-irp/manifest.xml`) on demand into a gitignored cache (`testdata/w3c_irp_cache/`) and enforces a **100% mandatory CI gate** on every push. Offline `moon test` independently runs **60 original Apache-2.0 tests** (including `w3c_spec_conformance_test.mbt`, `es5_datamodel_test.mbt`, recursive active-child snapshot tests, timer-aware model-checking tests, and randomized Appendix D fuzzing).
+To keep this repository and the `mooncakes.io` package **100% original Apache-2.0 code** with **zero third-party fixture redistribution**, MoonSCXML does **not** vendor W3C test files. Instead, `scripts/w3c_irp_harness.py --fetch` downloads the pinned upstream W3C SCXML 1.0 IRP corpus (`tklab-tud/uscxml@11013b76a0` + `https://www.w3.org/Voice/2013/scxml-irp/manifest.xml`) on demand into a gitignored cache (`testdata/w3c_irp_cache/`) and enforces a **100% mandatory CI gate** on every push. Offline `moon test` independently runs **69 original Apache-2.0 tests** (including `w3c_spec_conformance_test.mbt`, `es5_datamodel_test.mbt`, `redteam_v050_test.mbt`, recursive active-child snapshot tests, timer-aware model-checking tests, and randomized Appendix D fuzzing).
 
 Reproduce locally:
 
@@ -183,6 +183,7 @@ See the complete per-test report in [docs/w3c-irp-report.md](docs/w3c-irp-report
 7. **Sans-I/O `ResourceResolver` & `instanceof`** (`d857366`) — added pluggable `<data src>` / `<invoke src/srcexpr>` resolution without host syscalls (`test216`, `test226`, `test239`, `test242`, `test276`, `test446`, `test552`, `test557`, `test558`) to reach **178 / 178 (100.0%)**.
 8. **XState v5 root `"type": "parallel"` machines** (`a433673`) — caught by `edge_cases_test.mbt`; root parallel configs now wrap regions inside a top-level `<parallel>` node.
 9. **Lossless active `<invoke>` sub-machine snapshots & timer-only model-checking transitions** (`34af3a5`, `925d839`) — upgraded `clone_state()` and snapshot schema v2 to recursively persist active child sessions + child timers, and added relative pending timers + active child fingerprints across all 5 model-checking APIs.
+10. **True short-circuit `&&`/`||`/`?:`, lexical closures, `RegExp`, sibling `<onentry>` export isolation, and W3C §B.1 `NullDatamodel` enforcement** (`v0.5.0`) — eliminated eager RHS evaluation crashes, added `DClosure`/`DRegExp`/function hoisting/`arguments`/`instanceof UserCtor` + lossless v2 snapshot persistence, preserved per-block `<onentry>`/`<onexit>` XML round-tripping, enforced `datamodel="null"`, and removed the 24h timer exploration cap.
 
 ## Benchmarks
 
@@ -201,7 +202,7 @@ MoonSCXML is intentionally a **pure, deterministic, sandboxed Sans-I/O engine** 
 
 - **BasicHTTP Event I/O Processor (`#BasicHTTPEventProcessor`, 12 tests)**: Optional HTTP server I/O tests require a live HTTP daemon (host applications can bridge HTTP requests via `interp.send_event(...)`).
 - **Manual W3C IRP tests (9 tests)**: Assertions marked `manual="true"` in `manifest.xml` require interactive external test harnesses.
-- **W3C SCXML 1.0 Data Models (§B.1 Null & §B.2 ECMAScript)**: Implements both the normative **Null Data Model (`datamodel="null"`)** and the **ECMAScript Data Model (`datamodel="ecmascript"`, ES5 core semantics per W3C SCXML 1.0 Recommendation — loops, `switch`, `try`/`catch`/`finally`, `throw`, bitwise/shift ops, `delete`, nested assignments, `this`-bound methods, closures/arrow functions, higher-order `Array` methods, `String`/`Object`/`Math`/`Number`/`JSON`/`Error`, and §B.2.8 XML DOM helpers). Non-deterministic host/browser APIs (`window`, live wall-clock `Date.now()`, `Math.random()`, async `Promise`/network I/O) are excluded by design to preserve bit-for-bit determinism across `wasm-gc`, `wasm`, `js`, and `native`.
+- **W3C SCXML 1.0 Data Models (§B.1 Null & §B.2 ECMAScript)**: Implements both the normative **Null Data Model (`datamodel="null"`)** (enforcing `In()`-only conditions, ignoring `<data>`/`<script>`, and raising `error.execution` on `<assign>`) and the **ECMAScript Data Model (`datamodel="ecmascript"`, ES5 standard semantics per W3C SCXML 1.0 Recommendation — true short-circuit `&&`/`||`/`?:`, lexical closures, function hoisting, `arguments`, `instanceof`, pure-MoonBit `RegExp` literals & methods, loops, `switch`, `try`/`catch`/`finally`, `throw`, bitwise/shift ops, `delete`, nested assignments, `this`-bound methods, arrow functions, higher-order `Array` methods, `String`/`Object`/`Math`/`Number`/`JSON`/`Error`, and §B.2.8 XML DOM helpers). Non-deterministic host/browser APIs (`window`, live wall-clock `Date.now()`, `Math.random()`, async `Promise`/network I/O) are excluded by design to preserve bit-for-bit determinism across `wasm-gc`, `wasm`, `js`, and `native`.
 
 ## Development & Verification
 
