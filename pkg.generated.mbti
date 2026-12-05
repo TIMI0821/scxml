@@ -196,6 +196,7 @@ pub struct Interpreter {
   record_trace : Bool
   // private fields
 }
+pub fn Interpreter::active_invoke_ids(Self) -> Array[String]
 pub fn Interpreter::active_leaf_states(Self) -> Array[String]
 pub fn Interpreter::active_states(Self) -> Array[String]
 pub fn Interpreter::advance_time(Self, Int64) -> Unit

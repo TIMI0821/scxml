@@ -2,6 +2,20 @@
 
 All notable changes to **MoonSCXML (`TIMI0821/scxml`)** are documented in this file.
 
+## [0.4.0] - 2026-12-05
+
+### Added & Fixed
+- **Lossless Active `<invoke>` Sub-Machine Cloning & Snapshot v2 (`34af3a5`)**:
+  - `Interpreter::clone_state()` now recursively deep-clones all active `invoked_children`, `invoke_owners`, `invoke_specs`, queues, and pending timers; added `Interpreter::active_invoke_ids()`.
+  - Snapshot schema v2 (backwards-compatible with v1) recursively persists and restores live active `<invoke>` child sub-machines (canonical child XML via upgraded `to_scxml_xml` including `<invoke>` & `<donedata>`, owning state validation, invoke spec index, child datamodel, history, and child virtual-clock timers).
+  - Upgraded `examples/snapshot_workflow` to demonstrate mid-flight active `<invoke>` sub-machine crash recovery (`active_children_before=1`, `active_children_after_restore=1`, `receipt=REC-299`).
+- **Timer-Aware & Active-Child-Aware Model Checking (`925d839`)**:
+  - `state_fingerprint()` now encodes canonical sorted pending timers (relative remaining delay `fire_at_ms - now_ms`, event, target, payload) and recursive active child session fingerprints, ensuring targetless timer-only transitions and timer cancellations are never missed.
+  - Unified `expand_transitions()` across ALL five verification APIs (`model_check`, `find_shortest_path`, `check_liveness`, `check_invariants`, `to_reachability_mermaid`) to explore both external events and earliest parent/child `@advance(Δms)` timers.
+- **Full W3C SCXML 1.0 §B.1 Null & §B.2 ECMAScript (ES5 Core) Data Model (`d48b2aa`, `0aba1f1`)**:
+  - Implemented full ES5 control flow (`while`, `do..while`, `for`, `for..in`, `switch` with fallthrough/default, `try`/`catch`/`finally`, `throw`, `break`, `continue`), bitwise & shift operators (`&`, `|`, `^`, `~`, `<<`, `>>`, `>>>`), `delete`, nested compound/indexed lvalue assignments, `this`-bound object methods, arrow functions, higher-order `Array` methods (`map`, `filter`, `reduce`, `forEach`, `some`, `every`, `find`, `sort`, `slice`, `splice`, `shift`, `unshift`, `reverse`), and full `String`/`Object`/`Math`/`Number`/`Error`/XML DOM built-ins.
+  - Offline test suite expanded to **60 / 60** original Apache-2.0 MoonBit tests alongside **178 / 178 (100.0%)** on-demand official W3C SCXML 1.0 IRP tests.
+
 ## [0.3.0] - 2026-12-03
 
 ### Changed (Licensing & Distribution Hygiene)
